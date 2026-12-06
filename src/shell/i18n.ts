@@ -33,7 +33,6 @@ export type ShellText = {
    * 看板だけ誇張していると信用が落ちる。
    */
   tagline: string;
-  menuLead: string;
   /**
    * メニューの群の名前。**群は機能ではなくメニューの構造**なので、機能の i18n ではなく
    * シェルが持つ。機能を足すときに触るのは registry の `group` だけで済む。
@@ -52,7 +51,6 @@ export const SHELL: Record<Lang, ShellText> = {
     tagline:
       '耳では分からないことを、その場で数値にする。\n' +
       '会議の録音環境から、会場のPAまで。',
-    menuLead:        '調べたいものを選んでください。',
     groups: {
       mic:   { name: 'マイク・収録', summary: 'この入力で録れた声を評価する' },
       venue: { name: '会場・PA',     summary: '客席にどう届いているかを測る' },
@@ -64,7 +62,6 @@ export const SHELL: Record<Lang, ShellText> = {
     tagline:
       "Put a number on what your ears can't tell apart.\n" +
       'From meeting rooms to the PA in the hall.',
-    menuLead:        'Pick what you want to measure.',
     groups: {
       mic:   { name: 'Mic & recording', summary: 'Judge the voice as this input captures it' },
       venue: { name: 'Venue & PA',      summary: 'Measure how it reaches the audience' },

@@ -198,7 +198,7 @@ export const T: Record<Lang, QualityText> = {
   },
   en: {
     name:          'Audio Quality Check',
-    summary:       'Scores on four axes whether this microphone captures a voice good enough for meetings.',
+    summary:       'Scores whether this microphone captures a voice fit for meetings.',
     dropMain:      'Drop WAV / MP3',
     dropSub:       'Click to select a file',
     dropAriaLabel: 'Drop a file or click to select',

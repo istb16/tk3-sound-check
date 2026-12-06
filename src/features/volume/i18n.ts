@@ -229,7 +229,7 @@ export const T: Record<Lang, VolumeText> = {
   en: {
     ...MONITOR.en,
     name:    'Volume Check',
-    summary: 'Measure venue level and see how much a fader move actually changed it.',
+    summary: 'See how much a fader move changed the level in the venue.',
     note:
       'It listens to what the PA is playing and shows how far the level has moved, in dB, ' +
       'from the moment you press "Measure reference". You can see exactly how much a fader move changed.\n' +

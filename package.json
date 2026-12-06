@@ -14,7 +14,8 @@
     "validate": "node validation/validate.ts",
     "volume-gate": "node validation/volume-gate.ts",
     "volume-speech": "node validation/volume-speech.ts",
-    "room-live": "node validation/room-live.ts"
+    "room-live": "node validation/room-live.ts",
+    "balance-live": "node validation/balance-live.ts"
   },
   "devDependencies": {
     "@vitest/browser": "^5.1.2",
