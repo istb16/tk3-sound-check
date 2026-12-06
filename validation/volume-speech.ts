@@ -96,7 +96,7 @@ interface Trace {
 }
 
 function trace(x: Float32Array, tuning: { uncertaintyK: number; stepZ: number }): Trace {
-  const m = new VolumeMeter(SR, tuning);
+  const m = new VolumeMeter(SR, { ...tuning, p56MarginDb: P56_MARGIN });
   const tr: Trace = { t: [], diff: [], unitBand: [], settling: [], unsettledRef: false };
   let began = false;
   for (let i = 0; i + CHUNK <= x.length; i += CHUNK) {
@@ -157,6 +157,9 @@ function stepResult(tr: Trace, k: number, db: number): StepResult {
 
 const STEPS = [2, 3, -3, 6];
 
+/** 有音の下限の引き方。null は製品の既定（p95 から固定幅）、数値は P.56 方式の余裕[dB]（#28） */
+let P56_MARGIN: number | null = null;
+
 interface Material { label: string; base: Float32Array[]; }
 
 function materials(speakers: string[]): Material[] {
@@ -211,7 +214,7 @@ interface PlaceRecord { truth: number; diff: number | null; band: number | null;
 type PlaceMode = 'measure' | 'window';
 
 function recordPlaces(x: Float32Array, tuning: { uncertaintyK: number; stepZ: number }, mode: PlaceMode): PlaceRecord[] {
-  const m = new VolumeMeter(SR, tuning);
+  const m = new VolumeMeter(SR, { ...tuning, p56MarginDb: P56_MARGIN });
   const y = withPlaces(x);
   const out: PlaceRecord[] = PLACES.map((truth) => ({ truth, diff: null, band: null }));
   let began = false;
@@ -287,7 +290,7 @@ function placesSummary(mat: Material, k: number, z: number, mode: PlaceMode) {
  * 変えていない声では出ないほうがよく、上げた後は出ているほうがよい。
  */
 function trendRead(x: Float32Array): { t: number; out: boolean; dev: number; band: number }[] {
-  const m = new VolumeMeter(SR, { uncertaintyK: UNCERTAINTY_K, stepZ: STEP_Z });
+  const m = new VolumeMeter(SR, { uncertaintyK: UNCERTAINTY_K, stepZ: STEP_Z, p56MarginDb: P56_MARGIN });
   const res: { t: number; out: boolean; dev: number; band: number }[] = [];
   for (let i = 0; i + CHUNK <= x.length; i += CHUNK) {
     m.push(x.subarray(i, i + CHUNK));
@@ -389,7 +392,7 @@ function report(): void {
     lines.push('「捕まえるまで」は操作から、差が誤差幅の外に正しい向きで出るまでの実時間[秒]（中央値 / 最悪）。');
     lines.push('「60秒後のずれ」は操作の60秒後に出ている差と操作量の差の最大[dB]。**操作量によらず同じ値になるのは、');
   lines.push('素材そのものが数分かけて変わっているため**（同じ話者でも読み進めるうちに 1〜1.8dB 変わる）。');
-  lines.push('操作を下げる向き（-3dB）が遅いのは、下げた直後は小さくなった声の一部がゲートの下に落ち、窓が埋まり直すのに時間がかかるため。');
+  lines.push('操作を下げる向き（-3dB）が遅いのは主に素材のせいで、150秒の後に声が 0.5〜1.5dB 大きくなる話者が多く、下げた分の一部が打ち消される（`--drift` で確かめた）。ゲートのせいではない——有音の下限を P.56 方式で声に付けて動かしても速くならなかった（`validation/volume-p56.md`）。');
     lines.push('');
     lines.push('| 素材 | 操作 | 捕まえるまで[秒] | 60秒後のずれ |');
     lines.push('|---|---|---|---|');
@@ -431,7 +434,7 @@ function report(): void {
   lines.push(`声10秒の平均の揺れの \`TREND_BAND_K = ${TREND_BAND_K}\` 倍を帯として描く。下の「帯の外」は最新の点が帯の外に出ていた割合。`);
   lines.push('倍率は調整用の6話者で 2〜5 倍を振り、変えていない声で帯の外に出るのが 5% を切る最小の値にした。');
   lines.push('「操作後」は操作から 15〜45 秒後の点が、正しい向きに帯の外へ出ていた割合。');
-  lines.push('下げる操作（-3dB）が出にくいのは、ボリュームチェックの数字と同じく、下げた直後は小さくなった声の一部がゲートの下に落ちるため。');
+  lines.push('下げる操作（-3dB）が出にくいのは、ボリュームチェックの数字と同じく、素材の声が 150秒の後に大きくなる話者が多く、下げた分の一部が打ち消されるため（ゲートのせいではない。`validation/volume-p56.md`）。');
   lines.push('');
   lines.push(`| 話者 | 素材 | 帯（中央値） | 変えていないのに帯の外 | ${STEPS.map((d) => `${d > 0 ? '+' : ''}${d}dB 操作後`).join(' | ')} |`);
   lines.push(`|---|---|---|---|${STEPS.map(() => '---').join('|')}|`);
@@ -458,6 +461,35 @@ function report(): void {
   console.log(`書き出し: ${OUT}`);
 }
 
+/** P.56 方式の余裕を振り、既定（p95 − 12dB）と並べる（#28 の候補2）。調整用の話者だけで使う */
+function p56Sweep(speakers: string[]): void {
+  const mats = materials(speakers);
+  for (const margin of [null, 4, 5, 6, 7, 8, 10]) {
+    P56_MARGIN = margin;
+    for (const mat of mats) {
+      const m = measure(mat, UNCERTAINTY_K, STEP_Z);
+      const tr = trendSummary(mat);
+      const lat = m.steps.map(({ db, results }) => `${db > 0 ? '+' : ''}${db} ${latencyCell(results)} ずれ${errorCell(results)}`).join(' | ');
+      console.log(`${margin === null ? 'p95-12' : `P56 M=${margin}`} ${mat.label} | 幅の外 ${pct(m.quiet.outside)} 収束中 ${pct(m.quiet.settling)} 幅±${f(m.quiet.band)} | 推移 静 ${pct(tr.quietOut)} ${tr.steps.map((x) => `${x.db}:${pct(x.share)}`).join(' ')} | ${lat}`);
+    }
+  }
+}
+
+/** 診断: 変えていない声で、操作の時刻（150秒）の前後に差がどちらへ寄っているか */
+function driftDiag(speakers: string[]): void {
+  const mat = materials(speakers)[0];
+  for (const x of mat.base) {
+    const tr = trace(x, { uncertaintyK: UNCERTAINTY_K, stepZ: STEP_Z });
+    const mean = (a: number, b: number) => {
+      const v = tr.diff.filter((_, i) => tr.t[i] >= a && tr.t[i] < b);
+      return v.length ? (v.reduce((p, q) => p + q, 0) / v.length).toFixed(2) : '—';
+    };
+    console.log(`100-150s ${mean(100, 150)} | 150-200s ${mean(150, 200)} | 200-250s ${mean(200, 250)}`);
+  }
+}
+
 const args = parseArgs(process.argv.slice(2));
 requireVctk();
-if (args.sweep === true) sweep(); else report();
+if (args.drift === true) { driftDiag(args.holdout === true ? HOLDOUT : TUNE); process.exit(0); }
+if (args['p56-sweep'] === true) p56Sweep(args.holdout === true ? HOLDOUT : TUNE);
+else if (args.sweep === true) sweep(); else report();
