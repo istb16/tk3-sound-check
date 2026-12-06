@@ -14,13 +14,18 @@ export function normalizePath(raw: string): string {
 
 export const router = $state({ path: normalizePath(location.pathname) });
 
+/**
+ * パスへ移動する。`#節` が付いていれば URL に残し、スクロールは行き先のページに任せる
+ * （使い方の例のページが、その節まで飛ぶ）。
+ */
 export function navigate(to: string): void {
-  const path = normalizePath(to);
-  if (path === router.path) return;
-  history.pushState({}, '', path);
+  const [rawPath, hash = ''] = to.split('#');
+  const path = normalizePath(rawPath);
+  if (path === router.path && !hash) return;
+  history.pushState({}, '', hash ? `${path}#${hash}` : path);
   router.path = path;
   // 画面が切り替わるので、前の画面のスクロール位置を持ち越さない
-  window.scrollTo(0, 0);
+  if (!hash) window.scrollTo(0, 0);
 }
 
 /** 戻る/進むボタンに追従する。返り値は購読解除関数 */

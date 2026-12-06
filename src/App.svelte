@@ -20,6 +20,8 @@
   import { findFeature } from './features/registry.ts';
   import LangToggle from './shell/LangToggle.svelte';
   import Menu from './pages/Menu.svelte';
+  import Guide from './pages/Guide.svelte';
+  import { GUIDE } from './pages/guide-text.ts';
 
   let lang = $state<Lang>(initLang());
   $effect(() => { saveLang(lang); });
@@ -27,6 +29,8 @@
   const s = $derived(SHELL[lang]);
   // 未知のパスはメニューに落とす。個人用の道具に404画面は要らない
   const feature = $derived(findFeature(router.path));
+  /** 使い方の例のページ。機能ではないので registry には載せない */
+  const isGuide = $derived(router.path === '/guide');
 
   onMount(startRouter);
 
@@ -35,14 +39,15 @@
   $effect(() => {
     document.title = feature
       ? `${feature.text[lang].name} | ${s.productName}`
-      : s.productName;
+      : isGuide ? `${GUIDE[lang].title} | ${s.productName}` : s.productName;
   });
 
-  function toMenu(e: MouseEvent): void {
+  function go(e: MouseEvent, to: string): void {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    navigate('/');
+    navigate(to);
   }
+  const toMenu = (e: MouseEvent): void => go(e, '/');
 </script>
 
 <header class="tk-header">
@@ -51,7 +56,7 @@
     <!-- 看板は英字固定。JA/EN を切り替えるサイトでは、
          翻訳しなくて済む名前のほうが看板に向く。
          トップではこれがページの見出し、機能ページでは機能名に見出しを譲る -->
-    {#if feature}
+    {#if feature || isGuide}
       <span class="tk-header__name">{WORDMARK}</span>
     {:else}
       <h1 class="tk-header__name wordmark">{WORDMARK}</h1>
@@ -63,7 +68,7 @@
 </header>
 
 <div class="page">
-  <main class:full={!feature}>
+  <main class:full={!feature && !isGuide}>
     {#if feature}
       <header class="feature-head" style="--feature-accent: {feature.accent}">
         <div class="head-row">
@@ -83,12 +88,34 @@
 
       {@const Feature = feature.component}
       <Feature {lang} />
+
+      <!-- 使い方の例への入口。画面の下でよい（主役の表示とボタンの邪魔をしない） -->
+      <p class="guide-link">
+        <a href={`/guide#${feature.id}`} onclick={(e) => go(e, `/guide#${feature.id}`)}>{GUIDE[lang].linkFromTool} →</a>
+      </p>
+    {:else if isGuide}
+      <header class="feature-head" style="--feature-accent: var(--ink)">
+        <div class="head-row">
+          <a class="back" href="/" onclick={toMenu}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.2"
+                    stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            {s.backToMenu}
+          </a>
+        </div>
+        <h1 class="page-title">{GUIDE[lang].title}</h1>
+      </header>
+      <Guide {lang} />
     {:else}
       <header class="hero">
         <p class="tagline">{s.tagline}</p>
       </header>
 
       <Menu {lang} />
+      <p class="guide-link">
+        <a href="/guide" onclick={(e) => go(e, '/guide')}>{GUIDE[lang].linkFromTool} →</a>
+      </p>
     {/if}
   </main>
 </div>
@@ -134,6 +161,9 @@
     gap: 0.75rem;
     margin-block-end: 0.7rem;
   }
+
+  .guide-link { text-align: center; font-size: 0.82rem; }
+  .guide-link a { color: var(--body); font-weight: 700; }
 
   /* ---- トップページ ---- */
 

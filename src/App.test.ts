@@ -20,7 +20,7 @@ vi.mock('./features/quality/AudioAnalyzer.ts', async (importOriginal) => ({
 import './shell/tk-base.css';
 import './shell/app.css';
 import App from './App.svelte';
-import { router, normalizePath } from './shell/router.svelte.ts';
+import { router, normalizePath, navigate } from './shell/router.svelte.ts';
 import { FEATURES, GROUPS } from './features/registry.ts';
 import { decodeFile, startMonitor } from './lib/audio/capture.ts';
 import { analyzeAudio, type AudioScores } from './features/quality/AudioAnalyzer.ts';
@@ -472,5 +472,46 @@ describe('シェル — 言語切替', () => {
 
     await page.getByRole('button', { name: 'EN' }).click();
     await expect.element(page.getByText('Please select a WAV or MP3 file.')).toBeVisible();
+  });
+});
+
+describe('使い方の例のページ', () => {
+  it('どの機能ページの下にも「使い方の例を見る」があり、押すとその機能の節へ飛ぶ', async () => {
+    vi.mocked(startMonitor).mockImplementation(async () => ({ stop: vi.fn(), sampleRate: 16000, deviceLabel: 'mic', autoGainControl: false }));
+    for (const f of FEATURES.filter((x) => x.group === 'venue').slice(0, 2)) {
+      navigate(f.path);
+      if (!app) mountApp();
+      const link = await vi.waitFor(() => {
+        const a = [...document.querySelectorAll('.guide-link a')].find((el) => el.textContent?.includes('使い方の例を見る')) as HTMLAnchorElement | undefined;
+        if (!a) throw new Error('no link');
+        return a;
+      });
+      expect(link.getAttribute('href')).toBe(`/guide#${f.id}`);
+      link.click();
+      await vi.waitFor(() => { if (router.path !== '/guide') throw new Error('not navigated'); });
+      expect(location.hash).toBe(`#${f.id}`);
+      await expect.element(page.getByRole('heading', { name: '使い方の例', level: 1 })).toBeVisible();
+      expect(document.getElementById(f.id)).not.toBeNull();
+    }
+  });
+
+  it('すべての機能に節がある（機能を足したら文言も足す）', async () => {
+    navigate('/guide');
+    mountApp();
+    await expect.element(page.getByRole('heading', { name: '使い方の例', level: 1 })).toBeVisible();
+    for (const f of FEATURES) expect(document.getElementById(f.id), f.id).not.toBeNull();
+  });
+
+  it('英語でも、すべての機能に節がある', async () => {
+    localStorage.setItem('aqc-lang', 'en');
+    navigate('/guide');
+    mountApp();
+    await expect.element(page.getByRole('heading', { name: 'How to use it', level: 1 })).toBeVisible();
+    for (const f of FEATURES) expect(document.getElementById(f.id), f.id).not.toBeNull();
+  });
+
+  it('メニューの下にも入口がある', async () => {
+    mountApp();
+    await expect.element(page.getByRole('link', { name: /使い方の例を見る/ })).toBeVisible();
   });
 });
