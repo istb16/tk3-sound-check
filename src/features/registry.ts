@@ -21,6 +21,22 @@ import { T as qualityText } from './quality/i18n.ts';
 import { T as howlingText } from './howling/i18n.ts';
 import { T as volumeText } from './volume/i18n.ts';
 
+/**
+ * 機能の群。**何を直すための道具か**で分ける。
+ *
+ * - `mic` マイク・収録 — 「この入力を通した声はどうか」。直す手段はマイクの位置・
+ *   ゲイン・機材
+ * - `venue` 会場・PA — 「この部屋で、この鳴らし方で、客席にどう届いているか」。
+ *   直す手段はミキサー・EQ・コンプ・スピーカー位置
+ *
+ * 分ける前は3枚が横並びで、マイクを替えれば直るものと部屋を替えないと直らない
+ * ものが同じ棚に並んでいた（#16）。群の名前と説明はシェルの文言（`SHELL.groups`）が持つ。
+ */
+export type FeatureGroup = 'mic' | 'venue';
+
+/** 群の並び順。メニューはこの順に群を出す */
+export const GROUPS: readonly FeatureGroup[] = ['mic', 'venue'];
+
 export interface FeatureText {
   name: string;
   summary: string;
@@ -33,6 +49,8 @@ export interface Feature {
   /** 名前と一行説明は機能側の i18n が持つ。シェルは機能の文言を知らない */
   text: Record<Lang, FeatureText>;
   component: Component<{ lang: Lang }>;
+  /** どの群のタイルとして出すか */
+  group: FeatureGroup;
   /**
    * メニューのタイルに出すアイコン。**その機能の画面の縮小図**を描く。
    * 一般的な比喩ではない——メニューの仕事は説明ではなく見分けだから。
@@ -51,13 +69,16 @@ export interface Feature {
   accent: string;
 }
 
-/** 並び順がそのままメニューの並び順になる */
+/** 並び順がそのまま群の中の並び順になる */
 export const FEATURES: Feature[] = [
   {
     id: 'quality',
     path: '/quality',
     text: qualityText,
     component: QualityCheck,
+    // 録った声がどうかを採点する。部屋の要因（ノイズ・残響）も今は採点に入っているが、
+    // それを会場側へ移すのは次の段階（#16）。ここでは置き場所だけを決める
+    group: 'mic',
     icon: QualityIcon,
     // 唯一のバッチ処理・唯一の採点なので、既存の基準色をそのまま持たせる
     accent: '#006E80',
@@ -67,6 +88,7 @@ export const FEATURES: Feature[] = [
     path: '/volume',
     text: volumeText,
     component: VolumeCheck,
+    group: 'venue',
     icon: VolumeIcon,
     // 青緑と隣接しつつ明確に別。落ち着いた計測の色
     accent: '#2E4B8F',
@@ -76,6 +98,7 @@ export const FEATURES: Feature[] = [
     path: '/howling',
     text: howlingText,
     component: HowlingCheck,
+    group: 'venue',
     icon: HowlingIcon,
     // 唯一「鳴っている最中に使う」道具なので温度が高い。赤ではないので警告と混ざらない。
     // 琥珀のまま #B86000 だと白地でのコントラストが 4.46 で、戻るボタンの

@@ -49,9 +49,20 @@ describe('SHELL — シェルの文言', () => {
     }
   });
 
+  /** 入れ子（群の文言）も含めて、文字列をすべて取り出す */
+  const strings = (v: unknown): string[] =>
+    typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : [];
+
   it('英語側に日本語が混ざっていない', () => {
-    for (const value of Object.values(SHELL.en)) {
+    for (const value of strings(SHELL.en)) {
       expect(/[ぁ-ゟ゠-ヿ一-鿿]/.test(value), value).toBe(false);
+    }
+  });
+
+  it('群の文言は ja と en で同じ群を持ち、空でない', () => {
+    expect(Object.keys(SHELL.ja.groups)).toEqual(Object.keys(SHELL.en.groups));
+    for (const lang of ['ja', 'en'] as const) {
+      for (const value of strings(SHELL[lang].groups)) expect(value.length).toBeGreaterThan(0);
     }
   });
 });
