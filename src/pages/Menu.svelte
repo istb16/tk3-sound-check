@@ -128,7 +128,7 @@
     align-items: center;
     gap: 0.8rem;
     block-size: 100%;
-    /* 5枚を 375×667 の一画面に収めるための詰め方。指の的の高さ(64px)は割らない */
+    /* 7枚を 375×667 の一画面に収めるための詰め方。指の的の高さ(64px)は割らない */
     padding: 0.6rem 0.9rem;
     background: var(--surface);
     border: 1px solid var(--line);
@@ -194,6 +194,18 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
+  }
+
+  /* スマホでは説明を1行で切る。7枚を 375×667 に収めるため（2行だと 729px になった）。
+     指の的の高さ(64px)は chip(48px)＋余白で守られる */
+  @media (max-width: 520px) {
+    .tile-summary {
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
+    }
+    /* フォントで高さが数 px 変わる（CI の英語で 702px になったことがある）ので、余白も詰めて
+       10px 以上の余裕を残す */
+    .tile { padding-block: 0.5rem; }
   }
 
   .chevron {
