@@ -941,3 +941,30 @@ describe('ボリュームチェック — 場所ごとの記録（客席の音�
     expect(rows()).toHaveLength(0);
   });
 });
+
+describe('ボリュームチェック — 声の大きさの推移（基準なしで読める）', () => {
+  it('基準を取らなくても推移が出る。声が足りないうちは比較を言わない', async () => {
+    mockMonitorOk();
+    await startApp();
+    feed!(sine(1000, 15, 0.25, SR));
+    await expect.element(page.getByText('声の大きさの推移（直近60秒）')).toBeVisible();
+    await expect.element(page.getByText(/30〜60秒前との比較が出ます/)).toBeVisible();
+    await expect.poll(() => document.querySelector('.trend-line')?.getAttribute('d') ?? '').not.toBe('');
+  });
+
+  it('変えていなければ「声の揺れの範囲内」と言う', async () => {
+    mockMonitorOk();
+    await startApp();
+    feed!(sine(1000, 50, 0.25, SR));
+    await expect.element(page.getByText(/30〜60秒前と比べて、声の揺れの範囲内です/)).toBeVisible();
+  });
+
+  it('上げると、30〜60秒前との差を出す（基準は要らない。絶対値は出さない）', async () => {
+    mockMonitorOk();
+    await startApp();
+    feed!(sine(1000, 45, 0.25, SR));
+    feed!(sine(1000, 15, 0.5, SR));
+    await expect.element(page.getByText(/30〜60秒前より \+6\.0 dB/)).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/-1[0-9]\.\d/);
+  });
+});

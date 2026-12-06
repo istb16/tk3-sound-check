@@ -20,7 +20,7 @@
     VolumeMeter, barRatio, FLOOR_DB, ACTIVE_WINDOW_SEC,
     BAND_MISMATCH_DB, NEAR_CLIP_WARN_SEC, COARSE_BAND_DB,
     type BlockedBy, type HeldReading, type MeterState, type Reference,
-    type PlaceReading,
+    type PlaceReading, type Trend, trendBaseline,
   } from './level.ts';
   import {
     REFERENCE_TOUCH_INTERVAL_MS,
@@ -48,6 +48,8 @@
   let blockedBy = $state<BlockedBy | null>(null);
   /** 声が足りない間ずっと出し続ける、最後に十分な声で測れた差 */
   let held = $state<HeldReading | null>(null);
+  /** 声の大きさの推移。基準が無くても出る */
+  let trend = $state<Trend>({ points: [], bandDb: 0 });
 
   /**
    * 基準。**解析器ではなくここが持つ**——中断すると解析器は作り直されるが、基準は
@@ -286,6 +288,7 @@
     diffUncertaintyDb = s.diffUncertaintyDb;
     blockedBy = s.blockedBy;
     held      = s.held;
+    trend     = s.trend;
 
     capturingRef    = s.referenceCapturing;
     refRemainingSec = s.referenceRemainingSec;
@@ -428,6 +431,34 @@
     meter?.cancelPlace();
     capturingPlace = false;
   }
+
+  /** 推移の図。縦は 0 の線から ±TREND_RANGE_DB */
+  const TREND_RANGE_DB = 9;
+  const trendBase = $derived(trendBaseline(trend.points));
+  /** 古いほう半分に点が5つ以上あって、初めて「30〜60秒前と比べて」と言える */
+  const trendComparable = $derived(
+    trend.points.slice(0, Math.floor(trend.points.length / 2)).filter((v) => v !== null).length >= 5,
+  );
+  const trendLast = $derived.by(() => {
+    const p = trend.points[trend.points.length - 1];
+    return p === null || p === undefined || trendBase === null ? null : p - trendBase;
+  });
+  const trendY = (dev: number): number => 50 - (Math.max(-TREND_RANGE_DB, Math.min(TREND_RANGE_DB, dev)) / TREND_RANGE_DB) * 50;
+  /** 折れ線。声の途切れ（null）で線を切る */
+  const trendPath = $derived.by(() => {
+    if (trendBase === null) return '';
+    const n = 60;
+    let d = '';
+    let pen = false;
+    const offset = n - trend.points.length;
+    trend.points.forEach((p, i) => {
+      if (p === null) { pen = false; return; }
+      const x = ((offset + i) / (n - 1)) * 100;
+      d += `${pen ? 'L' : 'M'}${x.toFixed(2)},${trendY(p - trendBase).toFixed(2)} `;
+      pen = true;
+    });
+    return d;
+  });
 
   function removePlace(n: number): void {
     places = places.filter((p) => p.n !== n);
@@ -594,6 +625,27 @@
       {#if nearClipping}
         <p class="warn-note" role="status">{t.nearClipWarning(nearClipSeconds)}</p>
       {/if}
+
+      <!-- 声の大きさの推移。基準を取る前から読める（#16） -->
+      <section class="trend" aria-labelledby="trend-label">
+        <p class="places-label" id="trend-label">{t.trendLabel}</p>
+        <svg class="trend-chart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {#if trendBase !== null}
+            <rect x="0" width="100" y={trendY(trend.bandDb)} height={Math.max(0.5, trendY(-trend.bandDb) - trendY(trend.bandDb))} class="trend-band" />
+          {/if}
+          <line x1="0" x2="100" y1="50" y2="50" class="trend-zero" />
+          {#if trendPath}<path d={trendPath} class="trend-line" />{/if}
+        </svg>
+        <div class="trend-axis" aria-hidden="true"><span>{t.trendAgo}</span><span>{t.trendNow}</span></div>
+        {#if trendComparable && trendLast !== null}
+          <p class="trend-read" role="status">
+            {Math.abs(trendLast) > trend.bandDb ? t.trendChanged(formatSigned(Math.round(trendLast * 2) / 2)) : t.trendSteady}
+          </p>
+        {:else}
+          <p class="relative-note">{t.trendWaiting}</p>
+        {/if}
+        <p class="relative-note">{t.trendNote}</p>
+      </section>
 
       {#if reference !== null}
         <!-- 場所ごとの記録。基準の場所を 0dB として、席を移りながら並べる -->
@@ -786,6 +838,21 @@
   .clip-row.clipping { color: var(--danger); font-weight: 700; }
 
   .mono { font-variant-numeric: tabular-nums; }
+
+  .trend { margin-top: 1.2rem; padding-top: 0.9rem; border-top: 1px solid var(--line); text-align: left; }
+  .trend-chart {
+    display: block;
+    width: 100%;
+    height: 72px;
+    margin-top: 0.4rem;
+    background: var(--track);
+    border-radius: 2px;
+  }
+  .trend-band { fill: var(--accent); opacity: 0.14; }
+  .trend-zero { stroke: var(--muted); stroke-width: 0.6; vector-effect: non-scaling-stroke; opacity: 0.7; }
+  .trend-line { fill: none; stroke: var(--ink); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .trend-axis { display: flex; justify-content: space-between; font-size: 0.6rem; color: var(--muted); }
+  .trend-read { margin-top: 0.4rem; font-size: 0.85rem; font-weight: 700; color: var(--ink); }
 
   .places {
     margin-top: 1.2rem;

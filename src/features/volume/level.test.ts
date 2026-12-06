@@ -3,7 +3,7 @@ import {
   VolumeMeter, barRatio,
   FLOOR_DB, FRAME_MS, ACTIVE_WINDOW_SEC, ACTIVE_MAX_SPAN_SEC, CLIP_WINDOW_SEC,
   NEAR_CLIP_WARN_SEC, SHAPE_DISTANCE_DB, COARSE_BAND_DB,
-  segmentSpreadDb, type MeterState,
+  segmentSpreadDb, TREND_POINTS, trendBaseline, type MeterState,
 } from './level.ts';
 import { addImpulses, pinkNoise, silence, sine, swayingTalk } from '../../test-support/signals.ts';
 import { atRms, loadCorpusFile } from '../../test-support/corpus.ts';
@@ -825,5 +825,56 @@ describe('VolumeMeter — 場所の測定は基準より大きく下がった席
     expect(r).not.toBeNull();
     expect(r!.diffDb).toBeGreaterThan(-15 - r!.uncertaintyDb - 0.5);
     expect(r!.diffDb).toBeLessThan(-15 + r!.uncertaintyDb + 0.5);
+  });
+});
+
+describe('VolumeMeter — 推移（基準なしで読める表示）', () => {
+  const R = 16000;
+  const feed = (m: VolumeMeter, x: Float32Array) => { for (let i = 0; i < x.length; i += R / 10) m.push(x.subarray(i, i + R / 10)); };
+
+  it('基準を取らなくても、1秒ごとに点が打たれ、60点で打ち切る', () => {
+    const m = new VolumeMeter(R);
+    feed(m, swayingTalk(70, R, 1));
+    const t = m.state.trend;
+    expect(m.state.referenceResult).toBeNull();
+    expect(t.points).toHaveLength(TREND_POINTS);
+    expect(t.points.filter((p) => p !== null).length).toBeGreaterThan(TREND_POINTS * 0.8);
+  });
+
+  it('大きさが変わっていない話し声では、点の9割以上が帯の中に入る（0 の線は古いほう半分の中央値）', () => {
+    const m = new VolumeMeter(R);
+    feed(m, swayingTalk(90, R, 2));
+    const { points, bandDb } = m.state.trend;
+    const p = points.filter((v): v is number => v !== null);
+    const mid = trendBaseline(points)!;
+    const inside = p.filter((v) => Math.abs(v - mid) <= bandDb).length / p.length;
+    expect(bandDb).toBeGreaterThan(1);
+    expect(inside).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it('+6dB 上げると、上げた後の点は大半が帯の外に出る', () => {
+    const m = new VolumeMeter(R);
+    feed(m, swayingTalk(60, R, 3));
+    feed(m, swayingTalk(30, R, 4, { gain: 2 }));
+    const { points, bandDb } = m.state.trend;
+    // 画面の 0 の線（30〜60秒前の中央値）は上げる前の声で決まる
+    const after = points.slice(-20).filter((v): v is number => v !== null);
+    const base = trendBaseline(points)!;
+    expect(after.length).toBeGreaterThan(10);
+    expect(after.filter((v) => v - base > bandDb).length / after.length).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it('声が途切れている間は点を打たない（文の間で沈んだ点を大きさの変化に見せない）', () => {
+    const m = new VolumeMeter(R);
+    feed(m, swayingTalk(20, R, 5));
+    feed(m, silence(40, R));
+    const last = m.state.trend.points.slice(-3);
+    expect(last.every((v) => v === null)).toBe(true);
+  });
+
+  it('一定の音なら帯はほぼ 0', () => {
+    const m = new VolumeMeter(R);
+    feed(m, sine(1000, 40, 0.2, R));
+    expect(m.state.trend.bandDb).toBeLessThan(0.2);
   });
 });

@@ -541,6 +541,29 @@ export type BlockedBy =
   | 'different-sound';
 
 /**
+ * 推移の点の間隔[フレーム]（1秒）。点は**比較に使っている窓（声10秒）の等価レベル**で、
+ * 窓が満たされていないとき（声が途切れている）は打たない。
+ *
+ * 声3秒（EBU Tech 3341 の short-term の長さ）の点も試したが、話し声では声3秒の平均が
+ * それだけで ±5dB 上下し（文1つぶんしか入らないため）、+6dB 上げても帯からほとんど
+ * 出なかった。声10秒なら ±2〜3dB に収まり、比較の数字と同じ窓なので図と数字が食い違わない。
+ * 代わりに、上げた操作は 10 秒かけて登る坂として見える。
+ */
+const TREND_STEP_FRAMES = 1000 / FRAME_MS;
+/** 推移に並べる点の数（直近60秒） */
+export const TREND_POINTS = 60;
+/**
+ * 推移の帯の幅（声10秒の平均の揺れの何倍か）。
+ *
+ * 調整用の6話者で 2〜5 倍を振った（validation/volume-speech.md）。揺れは 2秒の区間から
+ * 1/√n で外挿しているので、文より遅い揺れ（読み進めるうちの変化）のぶん小さめに出る。
+ * 2倍では変えていない声の点が 16〜20% 帯の外に出た。3.5倍で 4% 前後になり、+3dB の操作は
+ * 15〜45秒後に 8〜9割、+6dB はほぼすべて帯の外に出る。**空振りは見落としより重い**ので、
+ * 帯の外に出るのが 5% を切る最小の倍率を取った。
+ */
+export const TREND_BAND_K = 3.5;
+
+/**
  * 場所の測定で、基準より何 dB 下まで有音とみなしてよいか（ゲートの床を基準から下げる量）。
  *
  * 比較の窓のゲートは床を基準に固定している（`gateThresholdDb`）。そのままだと、基準から
@@ -592,6 +615,37 @@ export interface HeldReading {
 // ==========================================================================
 // メーター
 // ==========================================================================
+
+/**
+ * 声の大きさの推移。**基準を取る前から読める**表示のためのもの（#16）。
+ *
+ * 点は比較に使っている窓（声10秒）の等価レベル[dBFS]で、1秒ごとに打つ。声が途切れている間は null。
+ * 画面は絶対値を出さず、`trendBaseline` を 0 として上下だけを描く。
+ *
+ * `bandDb` は、大きさが変わっていない声でも1点がどれだけ上下するか（声10秒の平均の
+ * 揺れ × `TREND_BAND_K`）。帯の中の上下は声の揺れ、帯から出たまま戻らなければ
+ * 大きさが変わっている。話し声では ±2〜3dB、一定の音ならほぼ 0 になる。
+ */
+export interface Trend {
+  points: (number | null)[];
+  bandDb: number;
+}
+
+/**
+ * 推移の 0 の線。**並んだ点の古いほう半分（30〜60秒前）の中央値**。
+ *
+ * 全点の中央値にすると、ちょうど途中で上げたとき中央値が段差の真ん中に来て、前も後も
+ * 帯の中に収まり、上げたことが見えなくなる。古いほうを基準にすれば「さっきと比べて
+ * 上がった」が読める。古いほうに点が5つ無いうち（開いた直後）は全点の中央値を使う。
+ */
+export function trendBaseline(points: readonly (number | null)[]): number | null {
+  const pick = (a: readonly (number | null)[]) => a.filter((v): v is number => v !== null);
+  let base = pick(points.slice(0, Math.floor(points.length / 2)));
+  if (base.length < 5) base = pick(points);
+  if (base.length === 0) return null;
+  const sorted = [...base].sort((a, b) => a - b);
+  return sorted[sorted.length >> 1];
+}
 
 export interface MeterState {
   /** 直近フレームのA特性レベル[dBFS]。バーを動かすための瞬時値 */
@@ -712,6 +766,8 @@ export interface MeterState {
   diffUncertaintyDb: number | null;
   /** 数値を出せない理由。出せているときは null */
   blockedBy: BlockedBy | null;
+  /** 声の大きさの推移（直近60秒）。基準が無くても出る */
+  trend: Trend;
   /** 基準の形との距離[dB]。基準か窓が無ければ null */
   shapeDistanceDb: number | null;
   /**
@@ -908,6 +964,8 @@ export class VolumeMeter {
   private placeActive = 0;
   private placeSeq = 0;
   private placeResult: PlaceReading | null = null;
+
+  private trendPoints: (number | null)[] = [];
 
   private heldDiffDb: number | null = null;
   private heldDiffZDb: number | null = null;
@@ -1127,6 +1185,7 @@ export class VolumeMeter {
       this.active.push({ power, powerZ, bands, at: this.frames });
       this.spreadPowers.push(power);
       if (this.spreadPowers.length > SPREAD_HISTORY_FRAMES) this.spreadPowers.shift();
+
       if (this.heldDiffDb !== null) {
         this.postHoldPowers.push(power);
         if (this.postHoldPowers.length > POST_HOLD_FRAMES) this.postHoldPowers.shift();
@@ -1154,6 +1213,7 @@ export class VolumeMeter {
     this.pendingSumZ = 0;
     this.pendingPeak = 0;
     this.frames++;
+    if (this.frames % TREND_STEP_FRAMES === 0) this.pushTrendPoint();
 
     this.updateHold();
   }
@@ -1248,6 +1308,13 @@ export class VolumeMeter {
     }
   }
 
+  /** 推移に1点打つ。窓が満たされていなければ null（声が途切れている） */
+  private pushTrendPoint(): void {
+    const point = this.active.full ? this.activeLeqDb() : null;
+    this.trendPoints.push(point !== null && point > FLOOR_DB ? point : null);
+    if (this.trendPoints.length > TREND_POINTS) this.trendPoints.shift();
+  }
+
   private activeLeqDb(): number {
     const m = this.active.meanPower();
     return m > 0 ? dbfs(Math.sqrt(m)) : FLOOR_DB;
@@ -1331,6 +1398,10 @@ export class VolumeMeter {
       diffZDb: live?.diffZDb ?? null,
       diffUncertaintyDb: live?.uncertaintyDb ?? null,
       blockedBy,
+      trend: {
+        points: [...this.trendPoints],
+        bandDb: TREND_BAND_K * this.spread().sdDb(ACTIVE_WINDOW_FRAMES),
+      },
       shapeDistanceDb: distance,
       held: live === null && this.heldDiffDb !== null
         ? {
