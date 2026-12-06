@@ -50,6 +50,33 @@
       "license": "CC BY 4.0",
       "attribution": "V. Panayotov, G. Chen, D. Povey, S. Khudanpur, \"Librispeech: An ASR corpus based on public domain audio books\", ICASSP 2015",
       "innerGlob": "**/*.flac"
+    },
+    "vctk-files": {
+      "mode": "files",
+      "urlTemplate": "https://raw.githubusercontent.com/microsoft/MS-SNSD/master/clean_train/{speaker}_{n}.wav",
+      "indexFrom": 1,
+      "indexPad": 3,
+      "audioFormat": "wav",
+      "requiresFfmpeg": false,
+      "approxSizeMb": 0.1,
+      "dir": "vctk",
+      "license": "CC BY 4.0 (CSTR VCTK Corpus)",
+      "attribution": "J. Yamagishi, C. Veaux, K. MacDonald, \"CSTR VCTK Corpus: English Multi-speaker Corpus for CSTR Voice Cloning Toolkit (version 0.92)\", University of Edinburgh, 2019（Microsoft MS-SNSD の再配布を取得）",
+      "note": "ボリュームチェックの検証用（npm run volume-speech）。同じ話者が同じ日に読んだ短い文が数百本あるので、並べると「フェーダーに触れていない数分の話し声」が作れる。前半6話者で定数を決め、後半6話者は決めた後に一度だけ測るホールドアウトに使う。16kHzモノラル。fixtures/corpus ではなく fixtures/vctk に置くので、音質チェックの検証には混ざらない。",
+      "speakers": [
+        "p234",
+        "p237",
+        "p245",
+        "p248",
+        "p263",
+        "p272",
+        "p241",
+        "p251",
+        "p260",
+        "p281",
+        "p299",
+        "p305"
+      ]
     }
   }
 }

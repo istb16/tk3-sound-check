@@ -12,14 +12,17 @@ import type { Lang } from '../shell/i18n.ts';
 import QualityCheck from './quality/QualityCheck.svelte';
 import HowlingCheck from './howling/HowlingCheck.svelte';
 import VolumeCheck from './volume/VolumeCheck.svelte';
+import RoomCheck from './room/RoomCheck.svelte';
 
 import QualityIcon from './quality/Icon.svelte';
 import HowlingIcon from './howling/Icon.svelte';
 import VolumeIcon from './volume/Icon.svelte';
+import RoomIcon from './room/Icon.svelte';
 
 import { T as qualityText } from './quality/i18n.ts';
 import { T as howlingText } from './howling/i18n.ts';
 import { T as volumeText } from './volume/i18n.ts';
+import { T as roomText } from './room/i18n.ts';
 
 /**
  * 機能の群。**何を直すための道具か**で分ける。
@@ -104,6 +107,17 @@ export const FEATURES: Feature[] = [
     // 琥珀のまま #B86000 だと白地でのコントラストが 4.46 で、戻るボタンの
     // 文字色として 4.5:1 をわずかに割る。一段落として 5.34 にしてある
     accent: '#A85400',
+  },
+  {
+    id: 'room',
+    path: '/room',
+    text: roomText,
+    component: RoomCheck,
+    group: 'venue',
+    icon: RoomIcon,
+    // 残りの色相で、青(222°)とも警告の赤とも離れた紫(280°)。緑は「良い」と読まれるので避けた。
+    // 白地でのコントラスト 7.1
+    accent: '#7A3D99',
   },
 ];
 

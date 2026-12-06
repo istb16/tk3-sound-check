@@ -30,7 +30,7 @@ import {
   estimateLevel,
   estimateReverb,
   estimateSnr,
-} from './estimators.ts';
+} from '../../lib/speech/estimators.ts';
 
 /**
  * アドバイスの種類。

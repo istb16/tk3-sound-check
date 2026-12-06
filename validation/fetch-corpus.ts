@@ -36,6 +36,13 @@ interface SourceDef {
   indexPad?: number;
   /** files モード: 話者ID。指定すると話者ごとに --limit 本ずつ取得する */
   speakers?: string[];
+  /**
+   * 置き場所（`fixtures/` からの相対）。省略すると `fixtures/corpus/`。
+   *
+   * `fixtures/corpus/` に置いたものは音質チェックの検証（generate.ts）が全部拾うので、
+   * 別の検証のための素材をそこへ混ぜると、音質チェックの実測値が黙って動く。
+   */
+  dir?: string;
   audioFormat: string;
   requiresFfmpeg: boolean;
   /** archive モードは全体サイズ、files モードは1本あたりのサイズ[MB] */
@@ -132,6 +139,8 @@ function fetchIndividualFiles(src: SourceDef): void {
   const from = src.indexFrom ?? 1;
   const pad  = src.indexPad ?? 4;
   const speakers = src.speakers ?? [''];
+  const dir = src.dir ? resolve(CORPUS_DIR, '..', src.dir) : CORPUS_DIR;
+  mkdirSync(dir, { recursive: true });
   const total = LIMIT * speakers.length;
   console.log(
     `個別取得: ${speakers.length}話者 × ${LIMIT}本 = ${total}本` +
@@ -147,7 +156,7 @@ function fetchIndividualFiles(src: SourceDef): void {
       const url = template.replace('{n}', n).replace('{speaker}', speaker);
       // 素材名に話者を含める。generate.ts はこの接頭辞で素材をまとめる。
       const stem = speaker ? `${SOURCE_KEY}-${speaker}` : SOURCE_KEY;
-      const out = join(CORPUS_DIR, `${stem}-${n}.wav`);
+      const out = join(dir, `${stem}-${n}.wav`);
 
       if (existsSync(out) && statSync(out).size > 1000) { skipped++; continue; }
 
@@ -171,10 +180,10 @@ function fetchIndividualFiles(src: SourceDef): void {
   }
   process.stdout.write('\n');
 
-  console.log(`\n完了: 新規${fetched}本 / 既存${skipped}本  → ${CORPUS_DIR} (git管理外)`);
+  console.log(`\n完了: 新規${fetched}本 / 既存${skipped}本  → ${dir} (git管理外)`);
   console.log(`ライセンス: ${src.license}`);
   console.log(`出典表記  : ${src.attribution}`);
-  console.log('\n次: npm run generate');
+  console.log(src.dir ? '' : '\n次: npm run generate');
 }
 
 function main(): void {
