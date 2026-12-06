@@ -114,3 +114,54 @@ export function bandpassRbj(centerHz: number, q: number, sampleRate: number): Bi
     a1: (-2 * Math.cos(w)) / a0, a2: (1 - alpha) / a0,
   };
 }
+
+// RBJ（Audio EQ Cookbook）の設計式。製品のフィルタ（A特性・K特性）はアナログの原型から
+// 作っているが、検証素材の色付けやテストの信号作りではこちらを使う。式は1か所にまとめ、
+// テストと検証スクリプトに同じものを写さない。
+
+/** RBJ のローパス（既定の Q はバターワース相当の 1/√2） */
+export function lowpassRbj(cutoffHz: number, sampleRate: number, q = Math.SQRT1_2): Biquad {
+  const w = (2 * Math.PI * cutoffHz) / sampleRate;
+  const alpha = Math.sin(w) / (2 * q);
+  const c = Math.cos(w);
+  const a0 = 1 + alpha;
+  return { b0: (1 - c) / 2 / a0, b1: (1 - c) / a0, b2: (1 - c) / 2 / a0, a1: (-2 * c) / a0, a2: (1 - alpha) / a0 };
+}
+
+/** RBJ のハイパス（既定の Q はバターワース相当の 1/√2） */
+export function highpassRbj(cutoffHz: number, sampleRate: number, q = Math.SQRT1_2): Biquad {
+  const w = (2 * Math.PI * cutoffHz) / sampleRate;
+  const alpha = Math.sin(w) / (2 * q);
+  const c = Math.cos(w);
+  const a0 = 1 + alpha;
+  return { b0: (1 + c) / 2 / a0, b1: -(1 + c) / a0, b2: (1 + c) / 2 / a0, a1: (-2 * c) / a0, a2: (1 - alpha) / a0 };
+}
+
+/** RBJ の山型（peaking EQ） */
+export function peakingRbj(centerHz: number, gainDb: number, q: number, sampleRate: number): Biquad {
+  const A = Math.pow(10, gainDb / 40);
+  const w = (2 * Math.PI * centerHz) / sampleRate;
+  const alpha = Math.sin(w) / (2 * q);
+  const a0 = 1 + alpha / A;
+  return {
+    b0: (1 + alpha * A) / a0, b1: (-2 * Math.cos(w)) / a0, b2: (1 - alpha * A) / a0,
+    a1: (-2 * Math.cos(w)) / a0, a2: (1 - alpha / A) / a0,
+  };
+}
+
+/** RBJ の棚（shelf、S = 1） */
+export function shelfRbj(kind: 'low' | 'high', cornerHz: number, gainDb: number, sampleRate: number): Biquad {
+  const A = Math.pow(10, gainDb / 40);
+  const w = (2 * Math.PI * cornerHz) / sampleRate;
+  const alpha = (Math.sin(w) / 2) * Math.SQRT2;
+  const c = Math.cos(w);
+  const sA = 2 * Math.sqrt(A) * alpha;
+  const sign = kind === 'low' ? 1 : -1;
+  const b0 = A * ((A + 1) - sign * (A - 1) * c + sA);
+  const b1 = sign * 2 * A * ((A - 1) - sign * (A + 1) * c);
+  const b2 = A * ((A + 1) - sign * (A - 1) * c - sA);
+  const a0 = (A + 1) + sign * (A - 1) * c + sA;
+  const a1 = -sign * 2 * ((A - 1) + sign * (A + 1) * c);
+  const a2 = (A + 1) + sign * (A - 1) * c - sA;
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+}

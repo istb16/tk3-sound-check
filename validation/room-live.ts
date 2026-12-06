@@ -19,27 +19,25 @@
  * 出力: validation/room-live.md （git管理下）
  */
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { decodeWav } from './lib/wav.ts';
-import { fftConvolve } from './lib/dsp.ts';
-import { makeRng } from './lib/rng.ts';
 import { ROOT, parseArgs } from './lib/paths.ts';
+import { HOLDOUT_SPEAKERS, TUNE_SPEAKERS, VCTK_SR, joinUtterances, requireVctk, speakerFiles } from './lib/vctk.ts';
+import { activePower, addNoise, pinkNoise as pink, reverberate as reverb } from './lib/room-sim.ts';
 import { ROOM_WINDOW_SEC, RoomMeter } from '../src/features/room/room.ts';
 import { BAND_SNR_CALL_DB, BAND_SNR_MAX_DB } from '../src/features/room/band-snr.ts';
-import { BiquadCascade, bandpassRbj, type Biquad } from '../src/lib/dsp/biquad.ts';
+import { BiquadCascade, bandpassRbj, highpassRbj, lowpassRbj, type Biquad } from '../src/lib/dsp/biquad.ts';
 import { separateActiveFrames, snrFrameSize } from '../src/lib/speech/estimators.ts';
 import { formatOctaveBand } from '../src/lib/dsp/octave.ts';
 
-const DIR = resolve(ROOT, 'fixtures', 'vctk');
 const OUT = resolve(ROOT, 'validation', 'room-live.md');
-const SR = 16000;
+const SR = VCTK_SR;
 const CHUNK = SR / 10;
 const DURATION_SEC = 120;
 
-const TUNE = ['p234', 'p237', 'p245', 'p248', 'p263', 'p272'];
-const HOLDOUT = ['p241', 'p251', 'p260', 'p281', 'p299', 'p305'];
+const TUNE = [...TUNE_SPEAKERS];
+const HOLDOUT = [...HOLDOUT_SPEAKERS];
 const RT60S = [0.6, 1.0, 1.4, 2.0];
 const DRRS = [0, -6];
 
@@ -47,113 +45,22 @@ const DRRS = [0, -6];
 // 素材
 // --------------------------------------------------------------------------
 
-function load(path: string): Float32Array {
-  const b = readFileSync(path);
-  const w = decodeWav(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-  if (w.sampleRate !== SR) throw new Error(`${path}: ${w.sampleRate}Hz`);
-  return w.samples;
-}
 
-function trim(x: Float32Array): Float32Array {
-  const win = 320;
-  const lv: number[] = [];
-  let peak = 0;
-  for (let i = 0; i + win <= x.length; i += win) {
-    let s = 0;
-    for (let j = i; j < i + win; j++) s += x[j] * x[j];
-    const r = Math.sqrt(s / win);
-    lv.push(r);
-    if (r > peak) peak = r;
-  }
-  let a = 0;
-  let b = lv.length - 1;
-  while (a < b && lv[a] < peak * 0.03) a++;
-  while (b > a && lv[b] < peak * 0.03) b--;
-  return x.slice(a * win, (b + 1) * win);
-}
 
 function lecture(spk: string, seed: number): Float32Array {
-  const files = readdirSync(DIR).filter((f) => f.startsWith(`vctk-files-${spk}-`)).sort();
-  if (files.length === 0) throw new Error(`素材がありません: ${spk}`);
-  const rng = makeRng(seed);
-  const parts: Float32Array[] = [];
-  let n = 0;
-  let k = 0;
-  while (n < DURATION_SEC * SR) {
-    const u = trim(load(resolve(DIR, files[k++ % files.length])));
-    parts.push(u);
-    n += u.length;
-    const gap = new Float32Array(Math.round((0.3 + rng() * 1.2) * SR));
-    parts.push(gap);
-    n += gap.length;
-  }
-  const out = new Float32Array(n);
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out.subarray(0, DURATION_SEC * SR);
+  return joinUtterances(speakerFiles(spk), DURATION_SEC, seed);
 }
 
-function gaussian(rng: () => number): number {
-  const u = rng() || 1e-12;
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
-}
+const reverberate = (x: Float32Array, rt60: number, drrDb: number, seed: number): Float32Array =>
+  reverb(x, rt60, drrDb, seed, SR);
 
-/** RT60 秒の指数減衰ノイズの残響。DRR は直接音エネルギー ÷ 残響エネルギー[dB] */
-function reverberate(x: Float32Array, rt60: number, drrDb: number, seed: number): Float32Array {
-  const rng = makeRng(seed);
-  const len = Math.round(rt60 * 1.2 * SR);
-  const ir = new Float32Array(len);
-  const decay = Math.log(1000) / (rt60 * SR);
-  let e = 0;
-  for (let i = 1; i < len; i++) { ir[i] = gaussian(rng) * Math.exp(-decay * i); e += ir[i] * ir[i]; }
-  const g = Math.pow(10, -drrDb / 20) / Math.sqrt(e);
-  for (let i = 1; i < len; i++) ir[i] *= g;
-  ir[0] = 1;
-  return fftConvolve(x, ir).subarray(0, x.length);
-}
 
-function pink(n: number, seed: number): Float32Array {
-  const rng = makeRng(seed);
-  const out = new Float32Array(n);
-  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-  for (let i = 0; i < n; i++) {
-    const w = gaussian(rng);
-    b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
-    b2 = 0.969 * b2 + w * 0.153852;    b3 = 0.8665 * b3 + w * 0.3104856;
-    b4 = 0.55 * b4 + w * 0.5329522;    b5 = -0.7616 * b5 - w * 0.016898;
-    out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
-    b6 = w * 0.115926;
-  }
-  return out;
-}
 
-/** 有効音声レベル（50ms フレームのうち p95 から 25dB 以内の平均パワー）[線形パワー] */
-function activePower(x: Float32Array): number {
-  const fr = 800;
-  const p: number[] = [];
-  for (let i = 0; i + fr <= x.length; i += fr) {
-    let s = 0;
-    for (let j = i; j < i + fr; j++) s += x[j] * x[j];
-    p.push(s / fr);
-  }
-  const db = p.map((v) => 10 * Math.log10(v + 1e-20));
-  const sorted = [...db].sort((a, b) => a - b);
-  const th = sorted[Math.floor(sorted.length * 0.95)] - 25;
-  const act = p.filter((_, i) => db[i] >= th);
-  return act.reduce((a, b) => a + b, 0) / act.length;
-}
 
+
+/** 暗騒音を足す。null は「暗騒音なし」だが、デジタルの無音にはしない（声の 60dB 下） */
 function withNoise(x: Float32Array, snrDb: number | null, seed: number): Float32Array {
-  if (snrDb === null) {
-    // 「暗騒音なし」でも、デジタルの無音にはしない（声の 60dB 下）
-    snrDb = 60;
-  }
-  const n = pink(x.length, seed);
-  let pn = 0;
-  for (const v of n) pn += v * v;
-  pn /= n.length;
-  const g = Math.sqrt(activePower(x) / pn / Math.pow(10, snrDb / 10));
-  return x.map((v, i) => v + n[i] * g);
+  return addNoise(x, snrDb ?? 60, activePower(x), seed);
 }
 
 // --------------------------------------------------------------------------
@@ -213,15 +120,7 @@ function signalsFor(speakers: string[], rt: number, drr: number, snr: number | n
 // --------------------------------------------------------------------------
 
 /** RBJ のローパス・ハイパス（暗騒音の色付け用） */
-function rbj(kind: 'lp' | 'hp', f0: number): Biquad {
-  const w = (2 * Math.PI * f0) / SR;
-  const alpha = Math.sin(w) / (2 * Math.SQRT1_2);
-  const c = Math.cos(w);
-  const a0 = 1 + alpha;
-  const b0 = kind === 'lp' ? (1 - c) / 2 : (1 + c) / 2;
-  const b1 = kind === 'lp' ? 1 - c : -(1 + c);
-  return { b0: b0 / a0, b1: b1 / a0, b2: b0 / a0, a1: (-2 * c) / a0, a2: (1 - alpha) / a0 };
-}
+const rbj = (kind: 'lp' | 'hp', f0: number): Biquad => (kind === 'lp' ? lowpassRbj(f0, SR) : highpassRbj(f0, SR));
 
 interface NoiseKind { label: string; color: (x: Float32Array) => Float32Array; snr: number; }
 
@@ -369,9 +268,5 @@ function report(): void {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (!existsSync(DIR) || readdirSync(DIR).length === 0) {
-  console.error(`素材がありません: ${DIR}`);
-  console.error('npm run fetch-corpus -- --source=vctk-files --limit=90');
-  process.exit(1);
-}
+requireVctk();
 if (args.sweep === true) sweep(); else report();

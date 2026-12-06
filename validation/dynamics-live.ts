@@ -16,58 +16,33 @@
  * 出力: validation/dynamics-live.md （git管理下）
  */
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { decodeWav } from './lib/wav.ts';
-import { fftConvolve } from './lib/dsp.ts';
 import { makeRng } from './lib/rng.ts';
 import { ROOT } from './lib/paths.ts';
+import { HOLDOUT_SPEAKERS, TUNE_SPEAKERS, VCTK_SR, loadVctk, requireVctk, speakerFiles, trimSilence } from './lib/vctk.ts';
+import { activePower, addNoise as withNoise, reverberate as reverb } from './lib/room-sim.ts';
 import {
   DynamicsMeter, LRA_DIFF_LU, MIN_SECTION_SEC, SECTION_DIFF_LU, SWELL_DIFF_LU, type SectionStats,
 } from '../src/features/dynamics/dynamics.ts';
 
-const DIR = resolve(ROOT, 'fixtures', 'vctk');
 const OUT = resolve(ROOT, 'validation', 'dynamics-live.md');
-const SR = 16000;
+const SR = VCTK_SR;
 const CHUNK = SR / 10;
 
-const TUNE = ['p234', 'p237', 'p245', 'p248', 'p263', 'p272'];
-const HOLDOUT = ['p241', 'p251', 'p260', 'p281', 'p299', 'p305'];
+const TUNE = [...TUNE_SPEAKERS];
+const HOLDOUT = [...HOLDOUT_SPEAKERS];
 
 // --------------------------------------------------------------------------
 // 素材
 // --------------------------------------------------------------------------
 
-function load(path: string): Float32Array {
-  const b = readFileSync(path);
-  const w = decodeWav(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-  if (w.sampleRate !== SR) throw new Error(`${path}: ${w.sampleRate}Hz`);
-  return w.samples;
-}
 
-function trim(x: Float32Array): Float32Array {
-  const win = 320;
-  const lv: number[] = [];
-  let peak = 0;
-  for (let i = 0; i + win <= x.length; i += win) {
-    let s = 0;
-    for (let j = i; j < i + win; j++) s += x[j] * x[j];
-    const r = Math.sqrt(s / win);
-    lv.push(r);
-    if (r > peak) peak = r;
-  }
-  let a = 0;
-  let b = lv.length - 1;
-  while (a < b && lv[a] < peak * 0.03) a++;
-  while (b > a && lv[b] < peak * 0.03) b--;
-  return x.slice(a * win, (b + 1) * win);
-}
 
 /** 話者の文の前半（half=0）か後半（half=1）を、間を空けて並べる。繰り返さない */
 function talk(spk: string, half: 0 | 1, seed: number, maxSec = Infinity): Float32Array {
-  const files = readdirSync(DIR).filter((f) => f.startsWith(`vctk-files-${spk}-`)).sort();
-  if (files.length === 0) throw new Error(`素材がありません: ${spk}`);
+  const files = speakerFiles(spk);
   const mid = files.length >> 1;
   const mine = half === 0 ? files.slice(0, mid) : files.slice(mid);
   const rng = makeRng(seed);
@@ -75,7 +50,7 @@ function talk(spk: string, half: 0 | 1, seed: number, maxSec = Infinity): Float3
   let n = 0;
   for (const f of mine) {
     if (n >= maxSec * SR) break;
-    const u = trim(load(resolve(DIR, f)));
+    const u = trimSilence(loadVctk(f));
     const gap = new Float32Array(Math.round((0.3 + rng() * 1.2) * SR));
     parts.push(u, gap);
     n += u.length + gap.length;
@@ -90,71 +65,18 @@ function concat(...xs: Float32Array[]): Float32Array {
   return out;
 }
 
+const reverberate = (x: Float32Array, rt60: number, drrDb: number, seed: number): Float32Array =>
+  reverb(x, rt60, drrDb, seed, SR);
+
 function gain(x: Float32Array, db: number): Float32Array {
   const g = Math.pow(10, db / 20);
   return x.map((v) => v * g);
 }
 
-function gaussian(rng: () => number): number {
-  const u = rng() || 1e-12;
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
-}
 
-function reverberate(x: Float32Array, rt60: number, drrDb: number, seed: number): Float32Array {
-  const rng = makeRng(seed);
-  const len = Math.round(rt60 * 1.2 * SR);
-  const ir = new Float32Array(len);
-  const decay = Math.log(1000) / (rt60 * SR);
-  let e = 0;
-  for (let i = 1; i < len; i++) { ir[i] = gaussian(rng) * Math.exp(-decay * i); e += ir[i] * ir[i]; }
-  const g = Math.pow(10, -drrDb / 20) / Math.sqrt(e);
-  for (let i = 1; i < len; i++) ir[i] *= g;
-  ir[0] = 1;
-  return fftConvolve(x, ir).subarray(0, x.length);
-}
 
-function pink(n: number, seed: number): Float32Array {
-  const rng = makeRng(seed);
-  const out = new Float32Array(n);
-  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-  for (let i = 0; i < n; i++) {
-    const w = gaussian(rng);
-    b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
-    b2 = 0.969 * b2 + w * 0.153852;    b3 = 0.8665 * b3 + w * 0.3104856;
-    b4 = 0.55 * b4 + w * 0.5329522;    b5 = -0.7616 * b5 - w * 0.016898;
-    out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
-    b6 = w * 0.115926;
-  }
-  return out;
-}
 
-/** 有効音声レベル（50ms フレームのうち p95 から 25dB 以内の平均パワー） */
-function activePower(x: Float32Array): number {
-  const fr = 800;
-  const p: number[] = [];
-  for (let i = 0; i + fr <= x.length; i += fr) {
-    let s = 0;
-    for (let j = i; j < i + fr; j++) s += x[j] * x[j];
-    p.push(s / fr);
-  }
-  const db = p.map((v) => 10 * Math.log10(v + 1e-20));
-  const th = [...db].sort((a, b) => a - b)[Math.floor(db.length * 0.95)] - 25;
-  const act = p.filter((_, i) => db[i] >= th);
-  return act.reduce((a, b) => a + b, 0) / act.length;
-}
 
-/**
- * 暗騒音を足す。**基準は声の大きさの固定値**（`refPower`）で、区間ごとに測り直さない——
- * 会場の暗騒音は話者が替わっても同じ大きさで鳴っている。
- */
-function withNoise(x: Float32Array, snrDb: number, refPower: number, seed: number): Float32Array {
-  const n = pink(x.length, seed);
-  let pn = 0;
-  for (const v of n) pn += v * v;
-  pn /= n.length;
-  const g = Math.sqrt(refPower / pn / Math.pow(10, snrDb / 10));
-  return x.map((v, i) => v + n[i] * g);
-}
 
 /**
  * 簡単なフィードフォワードのコンプレッサー（ログ領域、平滑化したピーク検出）。
@@ -368,9 +290,5 @@ function report(): void {
   console.log(`書き出し: ${OUT}`);
 }
 
-if (!existsSync(DIR) || readdirSync(DIR).length === 0) {
-  console.error(`素材がありません: ${DIR}`);
-  console.error('npm run fetch-corpus -- --source=vctk-files --limit=90');
-  process.exit(1);
-}
+requireVctk();
 report();

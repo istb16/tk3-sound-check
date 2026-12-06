@@ -22,145 +22,49 @@
  * 出力: validation/balance-live.md （git管理下）
  */
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { decodeWav } from './lib/wav.ts';
-import { fftConvolve } from './lib/dsp.ts';
-import { makeRng } from './lib/rng.ts';
 import { ROOT } from './lib/paths.ts';
-import { BiquadCascade, biquadMagnitude, type Biquad } from '../src/lib/dsp/biquad.ts';
+import { HOLDOUT_SPEAKERS, TUNE_SPEAKERS, VCTK_SR, joinUtterances, requireVctk, speakerFiles } from './lib/vctk.ts';
+import { activePower, addNoise as addNoiseAt, reverberate } from './lib/room-sim.ts';
+import { BiquadCascade, biquadMagnitude, peakingRbj, shelfRbj, type Biquad } from '../src/lib/dsp/biquad.ts';
 import { OCTAVE_LOWER_RATIO, OCTAVE_UPPER_RATIO } from '../src/lib/dsp/octave.ts';
 import {
   BalanceMeter, CALL_DB, CALLABLE_BANDS_HZ, CAPTURE_SPEECH_SEC, STANDARD_CALL_DB, shapeDiff,
 } from '../src/features/balance/balance.ts';
 
-const DIR = resolve(ROOT, 'fixtures', 'vctk');
 const OUT = resolve(ROOT, 'validation', 'balance-live.md');
-const SR = 16000;
+const SR = VCTK_SR;
 const CHUNK = SR / 10;
 
-const TUNE = ['p234', 'p237', 'p245', 'p248', 'p263', 'p272'];
-const HOLDOUT = ['p241', 'p251', 'p260', 'p281', 'p299', 'p305'];
+const TUNE = [...TUNE_SPEAKERS];
+const HOLDOUT = [...HOLDOUT_SPEAKERS];
 
 // --------------------------------------------------------------------------
 // 素材
 // --------------------------------------------------------------------------
 
-function load(path: string): Float32Array {
-  const b = readFileSync(path);
-  const w = decodeWav(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-  if (w.sampleRate !== SR) throw new Error(`${path}: ${w.sampleRate}Hz`);
-  return w.samples;
-}
 
 /** 話者の文を間を空けて並べる。half=0 は前半の文、1 は後半の文だけ使う */
+/** 話者の文の前半（half=0）か後半（half=1）だけを並べる。トリムはしない */
 function talk(spk: string, half: 0 | 1, seconds: number, seed: number): Float32Array {
-  const all = readdirSync(DIR).filter((f) => f.startsWith(`vctk-files-${spk}-`)).sort();
+  const all = speakerFiles(spk);
   const files = half === 0 ? all.slice(0, all.length >> 1) : all.slice(all.length >> 1);
-  const rng = makeRng(seed);
-  const parts: Float32Array[] = [];
-  let n = 0;
-  let k = 0;
-  while (n < seconds * SR) {
-    const u = load(resolve(DIR, files[k++ % files.length]));
-    parts.push(u);
-    n += u.length;
-    const gap = new Float32Array(Math.round((0.3 + rng() * 1.0) * SR));
-    parts.push(gap);
-    n += gap.length;
-  }
-  const out = new Float32Array(n);
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out.subarray(0, seconds * SR);
+  return joinUtterances(files, seconds, seed, { trim: false, gapRangeSec: 1.0 });
 }
 
-function gaussian(rng: () => number): number {
-  const u = rng() || 1e-12;
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
-}
 
-function room(x: Float32Array, rt60: number, drrDb: number, seed: number): Float32Array {
-  const rng = makeRng(seed);
-  const len = Math.round(rt60 * 1.2 * SR);
-  const ir = new Float32Array(len);
-  const decay = Math.log(1000) / (rt60 * SR);
-  let e = 0;
-  for (let i = 1; i < len; i++) { ir[i] = gaussian(rng) * Math.exp(-decay * i); e += ir[i] * ir[i]; }
-  const g = Math.pow(10, -drrDb / 20) / Math.sqrt(e);
-  for (let i = 1; i < len; i++) ir[i] *= g;
-  ir[0] = 1;
-  return fftConvolve(x, ir).subarray(0, x.length);
-}
+const room = (x: Float32Array, rt60: number, drrDb: number, seed: number): Float32Array =>
+  reverberate(x, rt60, drrDb, seed, SR);
 
-function pinkNoise(n: number, seed: number): Float32Array {
-  const rng = makeRng(seed);
-  const out = new Float32Array(n);
-  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-  for (let i = 0; i < n; i++) {
-    const w = gaussian(rng);
-    b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
-    b2 = 0.969 * b2 + w * 0.153852;    b3 = 0.8665 * b3 + w * 0.3104856;
-    b4 = 0.55 * b4 + w * 0.5329522;    b5 = -0.7616 * b5 - w * 0.016898;
-    out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
-    b6 = w * 0.115926;
-  }
-  return out;
-}
 
-/** 声の有効パワー（p95 から 25dB 以内の 50ms フレームの平均） */
-function activePower(x: Float32Array): number {
-  const fr = 800;
-  const p: number[] = [];
-  for (let i = 0; i + fr <= x.length; i += fr) {
-    let s = 0;
-    for (let j = i; j < i + fr; j++) s += x[j] * x[j];
-    p.push(s / fr);
-  }
-  const db = p.map((v) => 10 * Math.log10(v + 1e-20));
-  const th = [...db].sort((a, b) => a - b)[Math.floor(db.length * 0.95)] - 25;
-  const act = p.filter((_, i) => db[i] >= th);
-  return act.reduce((a, b) => a + b, 0) / act.length;
-}
 
-function addNoise(x: Float32Array, snrDb: number, seed: number): Float32Array {
-  const n = pinkNoise(x.length, seed);
-  let pn = 0;
-  for (const v of n) pn += v * v;
-  pn /= n.length;
-  const g = Math.sqrt(activePower(x) / pn / Math.pow(10, snrDb / 10));
-  return x.map((v, i) => v + n[i] * g);
-}
+const addNoise = (x: Float32Array, snrDb: number, seed: number): Float32Array =>
+  addNoiseAt(x, snrDb, activePower(x), seed);
 
-// ---- RBJ Audio EQ Cookbook ----
-
-function peaking(f0: number, gainDb: number, q: number): Biquad {
-  const A = Math.pow(10, gainDb / 40);
-  const w = (2 * Math.PI * f0) / SR;
-  const alpha = Math.sin(w) / (2 * q);
-  const a0 = 1 + alpha / A;
-  return {
-    b0: (1 + alpha * A) / a0, b1: (-2 * Math.cos(w)) / a0, b2: (1 - alpha * A) / a0,
-    a1: (-2 * Math.cos(w)) / a0, a2: (1 - alpha / A) / a0,
-  };
-}
-
-function shelf(kind: 'low' | 'high', f0: number, gainDb: number): Biquad {
-  const A = Math.pow(10, gainDb / 40);
-  const w = (2 * Math.PI * f0) / SR;
-  const alpha = (Math.sin(w) / 2) * Math.SQRT2; // S = 1
-  const c = Math.cos(w);
-  const sA = 2 * Math.sqrt(A) * alpha;
-  const sign = kind === 'low' ? 1 : -1;
-  const b0 = A * ((A + 1) - sign * (A - 1) * c + sA);
-  const b1 = sign * 2 * A * ((A - 1) - sign * (A + 1) * c);
-  const b2 = A * ((A + 1) - sign * (A - 1) * c - sA);
-  const a0 = (A + 1) + sign * (A - 1) * c + sA;
-  const a1 = -sign * 2 * ((A - 1) + sign * (A + 1) * c);
-  const a2 = (A + 1) + sign * (A - 1) * c - sA;
-  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
-}
+const peaking = (f0: number, gainDb: number, q: number): Biquad => peakingRbj(f0, gainDb, q, SR);
+const shelf = (kind: 'low' | 'high', f0: number, gainDb: number): Biquad => shelfRbj(kind, f0, gainDb, SR);
 
 interface Coloring { label: string; filters: Biquad[]; }
 
@@ -326,9 +230,5 @@ function report(): void {
   console.log(`書き出し: ${OUT}`);
 }
 
-if (!existsSync(DIR) || readdirSync(DIR).length === 0) {
-  console.error(`素材がありません: ${DIR}`);
-  console.error('npm run fetch-corpus -- --source=vctk-files --limit=90');
-  process.exit(1);
-}
+requireVctk();
 report();

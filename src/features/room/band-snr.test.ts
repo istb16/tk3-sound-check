@@ -1,17 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { BandSnrMeter, BAND_SNR_CALL_DB, BAND_SNR_MAX_DB } from './band-snr.ts';
-import { BiquadCascade, type Biquad } from '../../lib/dsp/biquad.ts';
+import { BiquadCascade, lowpassRbj, type Biquad } from '../../lib/dsp/biquad.ts';
 import { pinkNoise, swayingTalk } from '../../test-support/signals.ts';
 
 const SR = 16000;
 
-function lowpass(f0: number): Biquad {
-  const w = (2 * Math.PI * f0) / SR;
-  const alpha = Math.sin(w) / (2 * Math.SQRT1_2);
-  const c = Math.cos(w);
-  const a0 = 1 + alpha;
-  return { b0: (1 - c) / 2 / a0, b1: (1 - c) / a0, b2: (1 - c) / 2 / a0, a1: (-2 * c) / a0, a2: (1 - alpha) / a0 };
-}
+const lowpass = (f0: number): Biquad => lowpassRbj(f0, SR);
 
 function measure(x: Float32Array): { bands: number[]; db: (number | null)[] } {
   const m = new BandSnrMeter(SR, 60);

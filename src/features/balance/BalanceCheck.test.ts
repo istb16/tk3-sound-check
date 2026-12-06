@@ -10,7 +10,7 @@ vi.mock('../../lib/audio/capture.ts', () => ({
 import BalanceCheck from './BalanceCheck.svelte';
 import { startMonitor } from '../../lib/audio/capture.ts';
 import { swayingTalk } from '../../test-support/signals.ts';
-import { BiquadCascade, type Biquad } from '../../lib/dsp/biquad.ts';
+import { BiquadCascade, type Biquad, peakingRbj } from '../../lib/dsp/biquad.ts';
 import { CAPTURE_SPEECH_SEC } from './balance.ts';
 
 /**
@@ -26,16 +26,7 @@ const SR = 16000;
 let app: Record<string, unknown> | null = null;
 let feed: ((chunk: Float32Array) => void) | null = null;
 
-function peaking(f0: number, gainDb: number, q = 1): Biquad {
-  const A = Math.pow(10, gainDb / 40);
-  const w = (2 * Math.PI * f0) / SR;
-  const alpha = Math.sin(w) / (2 * q);
-  const a0 = 1 + alpha / A;
-  return {
-    b0: (1 + alpha * A) / a0, b1: (-2 * Math.cos(w)) / a0, b2: (1 - alpha * A) / a0,
-    a1: (-2 * Math.cos(w)) / a0, a2: (1 - alpha / A) / a0,
-  };
-}
+const peaking = (f0: number, gainDb: number, q = 1): Biquad => peakingRbj(f0, gainDb, q, SR);
 
 function feedAll(samples: Float32Array): void {
   for (let off = 0; off < samples.length; off += SR / 10) {

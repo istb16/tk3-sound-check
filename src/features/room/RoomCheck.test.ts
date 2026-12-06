@@ -10,7 +10,7 @@ vi.mock('../../lib/audio/capture.ts', () => ({
 import RoomCheck from './RoomCheck.svelte';
 import { startMonitor } from '../../lib/audio/capture.ts';
 import { decayingTalk, pinkNoise } from '../../test-support/signals.ts';
-import { BiquadCascade, type Biquad } from '../../lib/dsp/biquad.ts';
+import { BiquadCascade, lowpassRbj, type Biquad } from '../../lib/dsp/biquad.ts';
 import { ROOM_WINDOW_SEC } from './room.ts';
 
 /**
@@ -125,13 +125,7 @@ describe('ルームチェック', () => {
 });
 
 describe('ルームチェック — 帯域ごとの声と暗騒音の比', () => {
-  function lowpass(f0: number): Biquad {
-    const w = (2 * Math.PI * f0) / SR;
-    const alpha = Math.sin(w) / (2 * Math.SQRT1_2);
-    const c = Math.cos(w);
-    const a0 = 1 + alpha;
-    return { b0: (1 - c) / 2 / a0, b1: (1 - c) / a0, b2: (1 - c) / 2 / a0, a1: (-2 * c) / a0, a2: (1 - alpha) / a0 };
-  }
+  const lowpass = (f0: number): Biquad => lowpassRbj(f0, SR);
 
   it('低い唸りが声を覆っている帯域を名指しし、低い音の騒音源を探すよう言う', async () => {
     await startListening();
