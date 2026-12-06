@@ -234,6 +234,110 @@ function measure(mat: Material, k: number, z: number) {
 }
 
 // --------------------------------------------------------------------------
+// 場所ごとの記録（客席の音量差）#16
+// --------------------------------------------------------------------------
+
+/**
+ * 席を移りながら記録する使い方。基準の場所の後、真の差 PLACES の場所に順に
+ * PLACE_SEC 秒ずつ居る。**座って SIT_SEC 秒後に「この場所を測る」を押し**、そこから
+ * 声10秒ぶんの結果を写す（画面と同じく、混合・違う音の結果は記録しない）。
+ *
+ * 比較のため、押した瞬間の移動窓の値（「収束中」でなければ）を写した場合も並べる。
+ * これが当初の実装で、移動直後の窓には前の席の声が残るので外れた。
+ *
+ * 席を移ると声の届き方（直接音と残響の割合）も変わるが、ここで動かすのは全帯域一律の
+ * レベルだけ。帯域の違いは balance（周波数バランス）の領分。
+ */
+const PLACES = [-3, -6, 2, -9];
+const PLACE_START_SEC = 60;
+const PLACE_SEC = 40;
+const SIT_SEC = 2;
+
+function withPlaces(x: Float32Array): Float32Array {
+  const out = Float32Array.from(x);
+  PLACES.forEach((db, j) => {
+    const g = 10 ** (db / 20);
+    const a = (PLACE_START_SEC + j * PLACE_SEC) * SR;
+    const b = Math.min(out.length, a + PLACE_SEC * SR);
+    for (let i = a; i < b; i++) out[i] *= g;
+  });
+  // 最後の場所の後は基準の場所に戻る
+  return out;
+}
+
+interface PlaceRecord { truth: number; diff: number | null; band: number | null; }
+
+type PlaceMode = 'measure' | 'window';
+
+function recordPlaces(x: Float32Array, tuning: { uncertaintyK: number; stepZ: number }, mode: PlaceMode): PlaceRecord[] {
+  const m = new VolumeMeter(SR, tuning);
+  const y = withPlaces(x);
+  const out: PlaceRecord[] = PLACES.map((truth) => ({ truth, diff: null, band: null }));
+  let began = false;
+  let pressed = -1;
+  let lastResult = m.state.placeResult;
+  for (let i = 0; i + CHUNK <= y.length; i += CHUNK) {
+    m.push(y.subarray(i, i + CHUNK));
+    const t = (i + CHUNK) / SR;
+    if (!began && t >= REF_AT_SEC) { m.beginReference(); began = true; }
+    const s = m.state;
+    if (mode === 'measure' && s.placeResult !== lastResult) {
+      lastResult = s.placeResult;
+      const r = s.placeResult!;
+      if (pressed >= 0 && !r.unsettled && !r.differentSound) {
+        out[pressed] = { truth: PLACES[pressed], diff: r.diffDb, band: r.uncertaintyDb };
+      }
+    }
+    const j = Math.floor((t - PLACE_START_SEC) / PLACE_SEC);
+    if (j < 0 || j >= PLACES.length || j === pressed) continue;
+    if (t < PLACE_START_SEC + j * PLACE_SEC + SIT_SEC) continue;
+    pressed = j;
+    if (mode === 'measure') {
+      m.beginPlace();
+    } else if (s.diffDb !== null && s.diffUncertaintyDb !== null && s.settlingRemainingSec === 0) {
+      out[j] = { truth: PLACES[j], diff: s.diffDb, band: s.diffUncertaintyDb };
+    }
+  }
+  return out;
+}
+
+function placesSummary(mat: Material, k: number, z: number, mode: PlaceMode) {
+  const tuning = { uncertaintyK: k, stepZ: z };
+  const recs = mat.base.map((x) => recordPlaces(x, tuning, mode));
+  let n = 0, missing = 0, inside = 0;
+  const errs: number[] = [];
+  const spreadErrs: number[] = [];
+  let spreadMissed = 0;
+  for (const rs of recs) {
+    for (const r of rs) {
+      n++;
+      if (r.diff === null || r.band === null) { missing++; continue; }
+      const e = r.diff - r.truth;
+      errs.push(Math.abs(e));
+      if (Math.abs(e) <= r.band) inside++;
+    }
+    const ok = rs.filter((r) => r.diff !== null) as { truth: number; diff: number; band: number }[];
+    if (ok.length === rs.length) {
+      const all = [{ truth: 0, diff: 0, band: 0 }, ...ok];
+      const hi = all.reduce((a, b) => (b.diff > a.diff ? b : a));
+      const lo = all.reduce((a, b) => (b.diff < a.diff ? b : a));
+      const truthSpread = Math.max(0, ...PLACES) - Math.min(0, ...PLACES);
+      spreadErrs.push(Math.abs(hi.diff - lo.diff - truthSpread));
+      if (hi.diff - lo.diff <= Math.hypot(hi.band, lo.band)) spreadMissed++;
+    }
+  }
+  errs.sort((a, b) => a - b);
+  spreadErrs.sort((a, b) => a - b);
+  return {
+    n, missing, inside: inside / Math.max(1, n - missing),
+    medErr: errs.length ? errs[errs.length >> 1] : null,
+    maxErr: errs.length ? errs[errs.length - 1] : null,
+    spreadMax: spreadErrs.length ? spreadErrs[spreadErrs.length - 1] : null,
+    spreadMissed,
+  };
+}
+
+// --------------------------------------------------------------------------
 // 出力
 // --------------------------------------------------------------------------
 
@@ -323,6 +427,24 @@ function report(): void {
       }
     }
     lines.push('');
+    lines.push('### 場所ごとの記録（客席の音量差）');
+    lines.push('');
+    lines.push(`基準の場所の後、真の差 ${PLACES.map((d) => `${d > 0 ? '+' : ''}${d}`).join(' / ')} dB の場所に ${PLACE_SEC} 秒ずつ居て、`);
+    lines.push(`座って ${SIT_SEC} 秒後に押したもの。**「押してから測る」が採用した方式**、「押した瞬間の窓」は比較用`);
+    lines.push('（移動窓の値を「収束中」でなければそのまま写す、当初の方式）。');
+    lines.push('「記録できなかった」は混合・違う音で弾かれた（窓の方式では収束中だった）場所。');
+    lines.push('「誤差幅の内」は |記録−真値| ≤ 記録した誤差幅 の割合。');
+    lines.push('「最大−最小の誤差」は、基準の場所を含めた最大と最小の差が真の差からずれた最大[dB]。');
+    lines.push('');
+    lines.push('| 素材 | 方式 | 記録できなかった場所 | \\|記録−真値\\|（中央値 / 最大） | 誤差幅の内 | 最大−最小の誤差 | 差なしと出た話者 |');
+    lines.push('|---|---|---|---|---|---|---|');
+    for (const mat of materials([...speakers])) {
+      for (const [mode, name] of [['measure', '押してから測る'], ['window', '押した瞬間の窓']] as const) {
+        const p = placesSummary(mat, k, z, mode);
+        lines.push(`| ${mat.label} | ${name} | ${p.missing}/${p.n} | ${f(p.medErr)} / ${f(p.maxErr)} dB | ${pct(p.inside)} | ${f(p.spreadMax)} dB | ${p.spreadMissed}/${speakers.length} |`);
+      }
+    }
+    lines.push('');
   }
 
   lines.push('## 読み方');
@@ -333,6 +455,9 @@ function report(): void {
   lines.push('- 講演では声の張りの揺れが読み上げより大きく、話者が替わればマイクとの距離で簡単に 6dB 以上変わる。');
   lines.push('  それは会場で本当に起きているレベル変化なので、この道具は「変わった」と言う。フェーダーの操作量だけを');
   lines.push('  知りたいときは、同じ話者が同じ調子で話している間に比べるか、一定の音を流す。');
+  lines.push('- **場所ごとの記録は、同じ話者が話し続けている間に席を移って取る。** 記録の誤差は上の「誤差幅」と同じ');
+  lines.push('  理由（文ごとの揺れ・読み進めるうちの変化）で生じる。数 dB の席の差を見分ける用途には足りるが、');
+  lines.push('  1dB 未満の差は「変化なし」に入る。');
   lines.push('');
   writeFileSync(OUT, lines.join('\n'));
   console.log(`書き出し: ${OUT}`);
