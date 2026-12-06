@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BANDS_HZ, FRAME_MS, HowlingDetector, MAX_EVENTS, PROMINENCE_DB, bandOf,
+  BANDS_HZ, FRAME_MS, HowlingDetector, MAX_EVENTS, PROMINENCE_DB, SUSTAIN_FRAMES, bandOf,
+  type HowlingTuning,
 } from './detector.ts';
 import { formatOctaveBand } from '../../lib/dsp/octave.ts';
 import { formatFrequency } from '../../lib/format.ts';
@@ -562,5 +563,36 @@ describe('ハウリング検出 — バンドと表示', () => {
     const r = run(addTone(bed(60), SR, 3200, 0.12, { startSec: 0.4 }));
     const idx = BANDS_HZ.indexOf(4000);
     expect(r.maxBandProminence[idx]).toBeGreaterThanOrEqual(PROMINENCE_DB);
+  });
+});
+
+describe('ハウリング検出 — 検証用の変種（製品は既定値）', () => {
+  // 変種は validation/howling-live.ts が文献の特徴量を比べるためにある。
+  // 既定値で挙動が変わっていないことと、変種のつまみが効いていることだけを見る
+  const tone = (): Float32Array => addTone(bed(1), SR, 3200, 0.12, { startSec: 0.4 });
+
+  function firstRing(samples: Float32Array, tuning: HowlingTuning = {}): number | null {
+    const det = new HowlingDetector(SR, tuning);
+    for (let off = 0; off < samples.length; off += CHUNK) {
+      if (!det.push(samples.subarray(off, Math.min(off + CHUNK, samples.length)))) continue;
+      if (det.state.ringing) return det.state.frames;
+    }
+    return null;
+  }
+
+  it('空の変種は既定と同じフレームで発振と言う', () => {
+    expect(firstRing(tone(), {})).toBe(firstRing(tone()));
+  });
+
+  it('IMSD を足しても、一定の大きさで鳴り続ける発振は捕まえる（判定は遅れる）', () => {
+    const base = firstRing(tone())!;
+    const withImsd = firstRing(tone(), { imsd: { frames: 3, maxDb: 2 } });
+    expect(withImsd).not.toBeNull();
+    expect(withImsd!).toBeGreaterThanOrEqual(base);
+  });
+
+  it('持続のフレーム数を増やすと、判定がその分遅れる', () => {
+    const base = firstRing(tone())!;
+    expect(firstRing(tone(), { sustainFrames: SUSTAIN_FRAMES + 2 })).toBe(base + 2);
   });
 });
