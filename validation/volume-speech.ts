@@ -24,7 +24,7 @@ import { fftConvolve } from './lib/dsp.ts';
 import { makeRng } from './lib/rng.ts';
 import { ROOT, parseArgs } from './lib/paths.ts';
 import {
-  STEP_Z, UNCERTAINTY_K, VolumeMeter,
+  STEP_Z, TREND_BAND_K, UNCERTAINTY_K, VolumeMeter, trendBaseline,
 } from '../src/features/volume/level.ts';
 
 const DIR = resolve(ROOT, 'fixtures', 'vctk');
@@ -338,6 +338,43 @@ function placesSummary(mat: Material, k: number, z: number, mode: PlaceMode) {
 }
 
 // --------------------------------------------------------------------------
+// 推移（基準なしで読める表示）#16
+// --------------------------------------------------------------------------
+
+/**
+ * 画面と同じく 1 秒ごとに推移（直近60点）と帯を読み、「0 の線から帯の外に出ている最新の点」を数える。
+ * 変えていない声では出ないほうがよく、上げた後は出ているほうがよい。
+ */
+function trendRead(x: Float32Array): { t: number; out: boolean; dev: number; band: number }[] {
+  const m = new VolumeMeter(SR, { uncertaintyK: UNCERTAINTY_K, stepZ: STEP_Z });
+  const res: { t: number; out: boolean; dev: number; band: number }[] = [];
+  for (let i = 0; i + CHUNK <= x.length; i += CHUNK) {
+    m.push(x.subarray(i, i + CHUNK));
+    const t = (i + CHUNK) / SR;
+    if (Math.round(t * 10) % 10 !== 0) continue;
+    const { points, bandDb } = m.state.trend;
+    const last = points[points.length - 1];
+    const base = trendBaseline(points);
+    if (last === null || last === undefined || base === null) continue;
+    res.push({ t, out: Math.abs(last - base) > bandDb, dev: last - base, band: bandDb });
+  }
+  return res;
+}
+
+function trendSummary(mat: Material) {
+  const quiet = mat.base.flatMap((x) => trendRead(x));
+  const quietOut = quiet.filter((r) => r.out).length / Math.max(1, quiet.length);
+  const bands = quiet.map((r) => r.band).sort((a, b) => a - b);
+  const steps = STEPS.map((db) => {
+    // 上げて（下げて）から 15〜45 秒後の点のうち、正しい向きに帯の外へ出ていた割合
+    const rs = mat.base.flatMap((x) => trendRead(withStep(x, db)).filter((r) => r.t >= STEP_AT_SEC + 15 && r.t <= STEP_AT_SEC + 45));
+    const ok = rs.filter((r) => r.out && Math.sign(r.dev) === Math.sign(db)).length;
+    return { db, share: ok / Math.max(1, rs.length) };
+  });
+  return { quietOut, band: bands[bands.length >> 1] ?? null, steps };
+}
+
+// --------------------------------------------------------------------------
 // 出力
 // --------------------------------------------------------------------------
 
@@ -447,6 +484,23 @@ function report(): void {
     lines.push('');
   }
 
+  lines.push('## 推移（基準を取る前から読める表示）');
+  lines.push('');
+  lines.push('画面の推移は、比較の窓（声10秒）の等価レベルを1秒ごとに打ち、30〜60秒前の点の中央値を 0 とし、');
+  lines.push(`声10秒の平均の揺れの \`TREND_BAND_K = ${TREND_BAND_K}\` 倍を帯として描く。下の「帯の外」は最新の点が帯の外に出ていた割合。`);
+  lines.push('倍率は調整用の6話者で 2〜5 倍を振り、変えていない声で帯の外に出るのが 5% を切る最小の値にした。');
+  lines.push('「操作後」は操作から 15〜45 秒後の点が、正しい向きに帯の外へ出ていた割合。');
+  lines.push('下げる操作（-3dB）が出にくいのは、ボリュームチェックの数字と同じく、下げた直後は小さくなった声の一部がゲートの下に落ちるため。');
+  lines.push('');
+  lines.push(`| 話者 | 素材 | 帯（中央値） | 変えていないのに帯の外 | ${STEPS.map((d) => `${d > 0 ? '+' : ''}${d}dB 操作後`).join(' | ')} |`);
+  lines.push(`|---|---|---|---|${STEPS.map(() => '---').join('|')}|`);
+  for (const [title, speakers] of [['調整用', TUNE], ['確認用', HOLDOUT]] as const) {
+    for (const mat of materials([...speakers])) {
+      const t = trendSummary(mat);
+      lines.push(`| ${title} | ${mat.label} | ±${f(t.band, 1)} dB | ${pct(t.quietOut)} | ${t.steps.map((s) => pct(s.share)).join(' | ')} |`);
+    }
+  }
+  lines.push('');
   lines.push('## 読み方');
   lines.push('');
   lines.push('- **話し声では、誤差幅（上の表の中央値）より小さい操作は「変化なし」と出る。** これは不具合ではなく、');

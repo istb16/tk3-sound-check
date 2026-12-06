@@ -163,6 +163,15 @@ export type VolumeText = MonitorText & {
    * 基準の場所を 0dB として、席を移りながら記録して並べる。同じ端末どうしの差なので、
    * マイク感度が分からなくても場所の間の差は正しい。
    */
+  /** 声の大きさの推移（基準なしで読める表示）。#16 */
+  trendLabel: string;
+  trendAgo: string;
+  trendNow: string;
+  /** 最新の点が帯の外。db は符号付き */
+  trendChanged: (db: string) => string;
+  trendSteady: string;
+  trendWaiting: string;
+  trendNote: string;
   placesLabel: string;
   recordPlaceBtn: string;
   /** 測っている最中。残りは声の秒数 */
@@ -244,6 +253,15 @@ export const T: Record<Lang, VolumeText> = {
     clipDuration:      (sec) => `直近10秒のうち ${sec.toFixed(1)} 秒`,
     clipNone:          'なし',
     measuring:         '測定中',
+    trendLabel:     '声の大きさの推移（直近60秒）',
+    trendAgo:       '60秒前',
+    trendNow:       'いま',
+    trendChanged:   (db) => `30〜60秒前より ${db} dB`,
+    trendSteady:    '30〜60秒前と比べて、声の揺れの範囲内です。',
+    trendWaiting:   '声が30秒ぶん以上たまると、30〜60秒前との比較が出ます。',
+    trendNote:
+      '基準を取らなくても読めます。0 の線は 30〜60秒前の中央値、帯は大きさが変わっていない声でも上下する幅です。' +
+      '帯から出たまま戻らなければ、大きさが変わっています。線は声10秒の平均なので、操作は10秒かけて登る坂に見えます。',
     placesLabel:    '場所ごとの記録（基準の場所を 0 dB として）',
     recordPlaceBtn: 'この場所を測る',
     placeCapturing: (sec) => `この場所を測っています… 声あと ${sec} 秒ぶん`,
@@ -327,6 +345,16 @@ export const T: Record<Lang, VolumeText> = {
     clipDuration:      (sec) => `${sec.toFixed(1)} s of the last 10 s`,
     clipNone:          'none',
     measuring:         'Measuring',
+    trendLabel:     'Voice level over the last 60 s',
+    trendAgo:       '60 s ago',
+    trendNow:       'now',
+    trendChanged:   (db) => `${db} dB versus 30–60 s ago`,
+    trendSteady:    'Within the natural sway of the voice compared with 30–60 s ago.',
+    trendWaiting:   'Once there is more than 30 s of voice, a comparison with 30–60 s ago appears.',
+    trendNote:
+      'Readable without a reference. The 0 line is the median of 30–60 s ago; the band is how much an unchanged ' +
+      'voice moves up and down. If the line leaves the band and stays out, the level has changed. The line is a ' +
+      '10 s voice average, so a fader move shows as a 10 s ramp.',
     placesLabel:    'Places (the reference place is 0 dB)',
     recordPlaceBtn: 'Measure this place',
     placeCapturing: (sec) => `Measuring this place… ${sec} s of voice to go`,
