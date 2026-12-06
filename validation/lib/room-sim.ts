@@ -30,10 +30,10 @@ export function pinkNoise(n: number, seed: number): Float32Array {
 }
 
 /**
- * RT60 秒の指数減衰ノイズの残響を畳み込む。DRR は直接音エネルギー ÷ 残響エネルギー[dB]。
- * 応答の長さは RT60 の 1.2 倍。
+ * RT60 秒の指数減衰ノイズのインパルス応答。DRR は直接音エネルギー ÷ 残響エネルギー[dB]。
+ * 応答の長さは RT60 の 1.2 倍。周波数によらず同じ減衰（帯域ごとの残響時間は同じ）。
  */
-export function reverberate(x: Float32Array, rt60: number, drrDb: number, seed: number, sampleRate: number): Float32Array {
+export function roomImpulseResponse(rt60: number, drrDb: number, seed: number, sampleRate: number): Float32Array {
   const rng = makeRng(seed);
   const len = Math.round(rt60 * 1.2 * sampleRate);
   const ir = new Float32Array(len);
@@ -43,7 +43,12 @@ export function reverberate(x: Float32Array, rt60: number, drrDb: number, seed: 
   const g = Math.pow(10, -drrDb / 20) / Math.sqrt(e);
   for (let i = 1; i < len; i++) ir[i] *= g;
   ir[0] = 1;
-  return fftConvolve(x, ir).subarray(0, x.length);
+  return ir;
+}
+
+/** `roomImpulseResponse` を畳み込む */
+export function reverberate(x: Float32Array, rt60: number, drrDb: number, seed: number, sampleRate: number): Float32Array {
+  return fftConvolve(x, roomImpulseResponse(rt60, drrDb, seed, sampleRate)).subarray(0, x.length);
 }
 
 /**
