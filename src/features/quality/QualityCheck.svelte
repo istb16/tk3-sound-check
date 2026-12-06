@@ -196,17 +196,6 @@
        1列ぶんの幅しか無いのに2列に割ってしまう -->
   <div class="result-wrap">
   <section class="result-section">
-    {#if audioUrl}
-      <div class="result-full">
-        <AudioPlayer src={audioUrl} />
-      </div>
-    {/if}
-    {#if wavUrl}
-      <p class="save-wav result-full">
-        <a href={wavUrl} download={wavName}>{t.saveWav}</a>
-        <span class="save-wav-hint">{t.saveWavHint}</span>
-      </p>
-    {/if}
     {#if provWarnings.length > 0}
       <div class="panel prov-panel result-full">
         <p class="panel-label prov-label">{t.provenanceLabel}</p>
@@ -224,6 +213,20 @@
          （総合点 → 判定 → レーダー → 内訳）は、判定が答えなので動かせない -->
     <VuMeter score={scores.overall} {t} />
     <div><VerdictPanel {scores} {t} /></div>
+    <!-- 主要な表示（総合点・判定）のすぐ下に次の操作を置く（#29）。以前は再生・保存の
+         下から始まり、測り直すボタンは助言の下の最後にあった -->
+    <button class="btn-quiet result-full" onclick={reset}>{t.resetBtn}</button>
+    {#if audioUrl}
+      <div class="result-full">
+        <AudioPlayer src={audioUrl} />
+      </div>
+    {/if}
+    {#if wavUrl}
+      <p class="save-wav result-full">
+        <a href={wavUrl} download={wavName}>{t.saveWav}</a>
+        <span class="save-wav-hint">{t.saveWavHint}</span>
+      </p>
+    {/if}
     <div class="panel chart-panel">
       <p class="panel-label">SPECTRUM</p>
       <RadarChart scores={axisScores(scores)} labels={LABELS} displayLabels={t.radarLabels} maxes={AXIS_MAX} size={255} />
@@ -239,7 +242,6 @@
         </ul>
       </div>
     {/if}
-    <button class="btn-quiet result-full" onclick={reset}>{t.resetBtn}</button>
   </section>
   </div>
 {/if}

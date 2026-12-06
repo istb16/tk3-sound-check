@@ -50,14 +50,16 @@ describe('ダイナミクスチェック — 画面', () => {
     await startListening();
     feedAll(swayingTalk(10, SR, 1));
     await expect.element(page.getByText(/数値が出るまで 声 あと/)).toBeVisible();
-    expect(document.body.textContent).not.toContain('LRA）');
+    // 数値の欄はまだ出さない（ラベル自体は畳んだ注記の中にある）
+    expect(document.querySelector('.stats')).toBeNull();
   });
 
   it('声が揃うと揺れ・山・ピーク・閾値の目安を出す。LUFS の値そのものは出さない', async () => {
     await startListening();
     feedAll(talk(1));
-    await expect.element(page.getByText('文ごとの揺れ（LRA）')).toBeVisible();
-    await expect.element(page.getByText('声の山の高さ')).toBeVisible();
+    const stats = (): string => document.querySelector('.stats')?.textContent ?? '';
+    await expect.poll(stats).toContain('文ごとの揺れ（LRA）');
+    expect(stats()).toContain('声の山の高さ');
     await expect.element(page.getByText(/ふだんの声より \+\d/)).toBeVisible();
     await expect.element(page.getByText(/上位 30% の時間に掛かる/)).toBeVisible();
     expect(document.body.textContent).not.toMatch(/LUFS/);

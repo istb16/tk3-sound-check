@@ -33,6 +33,7 @@ export type HowlingText = MonitorText & {
   clipWarn: string;
   /** 音を出さないことの明示 */
   passiveNote: string;
+  aboutLabel: string;
 };
 
 const jaAgo = (sec: number): string => {
@@ -90,6 +91,7 @@ export const T: Record<Lang, HowlingText> = {
       '入力が割れています。端末を音源から離してください。' +
       'この状態では周波数を取り逃すことがあります。',
 
+    aboutLabel: 'この数字について',
     passiveNote:   'このツールは音を出しません。聞いているだけです。',
 
     errorFailed:   (msg) => `測定を開始できませんでした: ${msg}`,
@@ -137,6 +139,7 @@ export const T: Record<Lang, HowlingText> = {
       'The input is clipping. Move the device away from the source — ' +
       'the frequency can be missed while this lasts.',
 
+    aboutLabel: 'About these numbers',
     passiveNote:   'This tool never plays sound. It only listens.',
 
     errorFailed:   (msg) => `Could not start listening: ${msg}`,

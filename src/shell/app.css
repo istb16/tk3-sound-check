@@ -269,3 +269,37 @@ body {
   text-align: left;
   word-break: break-word;
 }
+
+/*
+ * スマホで主要な表示とボタンを最初の画面に入れるための共通部品（#29）。
+ *
+ * - `.primary-actions` 主役の数字のすぐ下に置く操作。横に並べて高さを取らない（停止は控えめに）
+ * - `.about` 注記をまとめて畳む欄（`<details class="about">`）。注記は消さずにここへ移す
+ */
+.primary-actions {
+  margin-top: 0.9rem;
+  display: flex;
+  flex-direction: row;
+  gap: 0.6rem;
+}
+/* .btn-primary は上に余白を持つ（単独で置く前提）。並べるときは揃える */
+.primary-actions > * { margin-top: 0; }
+.primary-actions > :first-child { flex: 2; }
+.primary-actions > .stop { flex: 1; }
+.primary-actions > :only-child { flex: 1; }
+
+.about {
+  margin-top: 1.2rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.about summary {
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  min-block-size: 32px;
+  display: flex;
+  align-items: center;
+}

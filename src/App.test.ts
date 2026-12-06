@@ -384,11 +384,15 @@ describe('シェル — 各機能への入口', () => {
   });
 
   it('/howling はハウリングチェック本体を出す', async () => {
+    // ハウリングチェックも開いた時点で聞き始める（#29）
+    vi.mocked(startMonitor).mockResolvedValue({
+      stop: vi.fn(), sampleRate: 48000, deviceLabel: 'テスト用マイク', autoGainControl: false,
+    });
     router.path = '/howling';
     mountApp();
 
-    await expect.element(page.getByRole('button', { name: '測定を開始' })).toBeVisible();
-    await expect.element(page.getByText(/3.2kHzか4.5kHzかは/)).toBeVisible();
+    await expect.element(page.getByText('聞いています')).toBeVisible();
+    await expect.element(page.getByText(/3.2kHzか4.5kHzかは/)).toBeInTheDocument();
   });
 
   it('/room はルームチェック本体を出す', async () => {
@@ -532,6 +536,43 @@ describe('シェル — スマホで機能の主要な表示とボタンが最�
       await expect.element(page.getByRole('button', { name: '基準を計測する' })).toBeVisible();
       expect(bottom('.state-title')).toBeLessThanOrEqual(VISIBLE);
       expect(bottom('.primary-actions')).toBeLessThanOrEqual(VISIBLE);
+    });
+
+    // 受動で聞き続ける道具は、開いた直後（まだ何も測れていない状態）でも主要な数字の欄と
+    // 操作が入ること。見るのは各画面の「次に押すもの」の行
+    for (const [path, button, main] of [
+      ['/room', '停止', '.metric-row'],
+      ['/balance', '基準を取る', '.step'],
+      ['/dynamics', '区切って次の区間へ', '.section-title'],
+      ['/howling', '停止', '.status'],
+    ] as const) {
+      it(`${path}（${w}×${h}）: 開いた直後に主要な表示と「${button}」が見える`, async () => {
+        vi.mocked(startMonitor).mockImplementation(async () => ({ stop: vi.fn(), sampleRate: 16000, deviceLabel: 'mic', autoGainControl: false }));
+        await page.viewport(w, h);
+        navigate(path);
+        mountApp();
+        const btn = page.getByRole('button', { name: button, exact: true });
+        await expect.element(btn).toBeVisible();
+        expect(bottom(main)).toBeLessThanOrEqual(VISIBLE);
+        expect(btn.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(VISIBLE);
+      });
+    }
+
+    it(`音質チェック（${w}×${h}）: 結果の総合点と判定の一文が見え、測り直しは判定のすぐ下にある`, async () => {
+      // 結果の画面では「答え」（総合点・判定）が主要な表示。判定の根拠の実測値は判定の枠の
+      // 中で目立たせたままにするので、測り直すボタンまでは入らない。代わりに最後尾
+      // （助言の下）から判定のすぐ下へ上げた
+      vi.mocked(decodeFile).mockResolvedValue({ sampleRate: 16000 } as unknown as AudioBuffer);
+      vi.mocked(analyzeAudio).mockResolvedValue(mockScores);
+      await page.viewport(w, h);
+      navigate('/quality');
+      mountApp();
+      selectFile(new File(['RIFF....'], 'sample.wav', { type: 'audio/wav' }));
+      const again = page.getByRole('button', { name: 'もう一度チェックする' });
+      await expect.element(again, { timeout: 3000 }).toBeVisible();
+      expect(bottom('.vu-card')).toBeLessThanOrEqual(VISIBLE);
+      expect(bottom('.v-limit')).toBeLessThanOrEqual(VISIBLE);
+      expect(again.element().previousElementSibling?.querySelector('.verdict-panel')).not.toBeNull();
     });
   }
 });

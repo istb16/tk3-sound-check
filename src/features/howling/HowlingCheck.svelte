@@ -10,7 +10,7 @@
    * 持続していない）は作らなかった——咳・拍手・椅子の音で光り、周波数も出さないので
    * 行動に変換できない。待っている数分間に何度も光れば、画面を見るのをやめる。
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import type { Lang } from '../../shell/i18n.ts';
   import { DEFAULT_STALL_MS, MonitorSession } from '../../lib/audio/session.svelte.ts';
   import { T } from './i18n.ts';
@@ -75,6 +75,9 @@
   const start = (): void => { void session.start(); };
   const stop  = (): void => session.stop();
 
+  // 開いたらそのまま聞き始める（他の受動リアルタイムの道具と揃える、#29）。以前は開始ボタンが
+  // 長い説明の下にあった。自動で起こせない開き方（自動再生の制限）では開始の画面に戻る
+  onMount(start);
   onDestroy(() => session.dispose());
 
   const bandLabel = (hz: number): string => `${formatOctaveBand(hz)}${t.bandSuffix}`;
@@ -145,21 +148,6 @@
         <p class="warn" role="alert">{t.clipWarn}</p>
       {/if}
 
-      <!-- レベル(RTA)ではなく突出度。素直なレベルだと最も高いバーは常に
-           人の声の帯域になり、検出しているものがバーに現れない -->
-      <p class="section-label">{t.barsLabel}</p>
-      <div class="bars" aria-hidden="true">
-        {#each BANDS_HZ as hz, i (hz)}
-          <div class="bar-col" class:hot={readout.bandProminenceDb[i] >= PROMINENCE_DB}>
-            <div class="bar-track">
-              <div class="bar-fill" style="height: {ratio(readout.bandProminenceDb[i], BAR_FULL_DB) * 100}%"></div>
-              <div class="bar-threshold" style="bottom: {(PROMINENCE_DB / BAR_FULL_DB) * 100}%"></div>
-            </div>
-            <span class="bar-name">{formatOctaveBand(hz)}</span>
-          </div>
-        {/each}
-      </div>
-
       <p class="section-label">{t.historyLabel}</p>
       {#if readout.events.length === 0}
         <p class="hint left">{t.historyEmpty}</p>
@@ -178,12 +166,33 @@
         </ul>
       {/if}
 
-      <p class="device">{t.deviceLabel}: {session.deviceLabel || t.deviceUnknown}</p>
-      <p class="passive">{t.passiveNote}</p>
-    </div>
+      <!-- 主要な表示（いまの状態・鳴いた周波数）と停止を先に、突出度の棒をその下に（#29） -->
+      <div class="primary-actions">
+        <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
+      </div>
 
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
+      <!-- レベル(RTA)ではなく突出度。素直なレベルだと最も高いバーは常に
+           人の声の帯域になり、検出しているものがバーに現れない -->
+      <p class="section-label">{t.barsLabel}</p>
+      <div class="bars" aria-hidden="true">
+        {#each BANDS_HZ as hz, i (hz)}
+          <div class="bar-col" class:hot={readout.bandProminenceDb[i] >= PROMINENCE_DB}>
+            <div class="bar-track">
+              <div class="bar-fill" style="height: {ratio(readout.bandProminenceDb[i], BAR_FULL_DB) * 100}%"></div>
+              <div class="bar-threshold" style="bottom: {(PROMINENCE_DB / BAR_FULL_DB) * 100}%"></div>
+            </div>
+            <span class="bar-name">{formatOctaveBand(hz)}</span>
+          </div>
+        {/each}
+      </div>
+
+      <!-- 注記はここに畳む。消さずに移す（#29） -->
+      <details class="about">
+        <summary>{t.aboutLabel}</summary>
+        <p class="passive">{t.note}</p>
+        <p class="passive">{t.passiveNote}</p>
+        <p class="device">{t.deviceLabel}: {session.deviceLabel || t.deviceUnknown}</p>
+      </details>
     </div>
   </div>
 {/if}

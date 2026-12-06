@@ -84,7 +84,7 @@ describe('バランスチェック', () => {
 
     await expect.element(page.getByText(/^1k帯が \+[\d.]+ dB：客席では中音が強い$/)).toBeVisible();
     await expect.element(page.getByText('1k帯を下げると基準に近づきます')).toBeVisible();
-    await expect.element(page.getByText(/125帯と8k帯は話し方やマイクとの距離で動きやすい/)).toBeVisible();
+    await expect.element(page.getByText(/125帯と8k帯は話し方やマイクとの距離で動きやすい/)).toBeInTheDocument();
   });
 
   it('鳴り方が同じなら、違いは下限の内だと言う', async () => {

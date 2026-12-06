@@ -144,26 +144,28 @@
           <p class="capture-title">{readout.capturing === 'reference' ? t.step1 : t.step2}</p>
           <p class="big-sec">{t.capturing(readout.remainingSec)}</p>
           <p class="voice" class:on={readout.speaking}>{readout.speaking ? t.speaking : t.waitingVoice}</p>
-          <button class="btn-quiet small" onclick={cancel}>{t.cancelBtn}</button>
+          <div class="primary-actions">
+            <button class="btn-quiet" onclick={cancel}>{t.cancelBtn}</button>
+            <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
+          </div>
         </div>
       {:else}
+        <!-- 手順の説明は「この数字について」に畳み、ボタンを上に寄せる（#29）。
+             以前は説明文が各手順の下にあり、停止が 375×667 で 774px、結果の棒が2画面目だった -->
         <section class="step">
-          <p class="step-title">{t.step1}</p>
-          {#if readout.referenceDb}
-            <p class="hint left">{t.referenceDone}</p>
-          {:else}
-            <p class="hint left">{t.step1Hint}</p>
-          {/if}
+          <p class="step-title">{t.step1}{#if readout.referenceDb}<span class="done">{t.referenceDone}</span>{/if}</p>
           <button class={readout.referenceDb ? 'btn-quiet' : 'btn-primary'} onclick={takeReference}>
             {readout.referenceDb ? t.referenceAgainBtn : t.referenceBtn}
           </button>
         </section>
         <section class="step">
           <p class="step-title">{t.step2}</p>
-          <p class="hint left">{t.step2Hint}</p>
-          <button class={readout.referenceDb ? 'btn-primary' : 'btn-quiet'} onclick={takeSeat}>
-            {readout.seatDb ? t.seatAgainBtn : t.seatBtn}
-          </button>
+          <div class="primary-actions">
+            <button class={readout.referenceDb ? 'btn-primary' : 'btn-quiet'} onclick={takeSeat}>
+              {readout.seatDb ? t.seatAgainBtn : t.seatBtn}
+            </button>
+            <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
+          </div>
         </section>
       {/if}
 
@@ -184,8 +186,6 @@
         {:else}
           <p class="hint left ok">{t.withinRange(CALL_DB.toFixed(1))}</p>
         {/if}
-        <p class="passive">{t.notCalledNote}</p>
-        <p class="passive">{t.sameTalkerNote}</p>
       {:else}
         <p class="hint left">{t.diffNoReference}</p>
       {/if}
@@ -204,15 +204,19 @@
         {:else}
           <p class="hint left">{t.standardWithin(STANDARD_CALL_DB.toFixed(0))}</p>
         {/if}
-        <p class="passive">{t.standardNote}</p>
       {/if}
 
-      <p class="device">{t.deviceLabel}: {session.deviceLabel || t.deviceUnknown}</p>
-      <p class="passive">{t.passiveNote}</p>
-    </div>
-
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
+      <!-- 注記はここに畳む。消さずに移す（#29） -->
+      <details class="about">
+        <summary>{t.aboutLabel}</summary>
+        <p class="passive">{t.step1Hint}</p>
+        <p class="passive">{t.step2Hint}</p>
+        <p class="passive">{t.sameTalkerNote}</p>
+        <p class="passive">{t.notCalledNote}</p>
+        {#if readout.vsStandard}<p class="passive">{t.standardNote}</p>{/if}
+        <p class="passive">{t.passiveNote}</p>
+        <p class="device">{t.deviceLabel}: {session.deviceLabel || t.deviceUnknown}</p>
+      </details>
     </div>
   </div>
 {/if}
@@ -224,6 +228,9 @@
   .step { margin-top: 0.9rem; text-align: left; }
   .step-title { font-size: 0.9rem; font-weight: 800; color: var(--ink); }
   .step button { margin-top: 0.5rem; }
+  .step .primary-actions { margin-top: 0.5rem; }
+  .step .primary-actions button { margin-top: 0; }
+  .done { margin-left: 0.5rem; font-size: 0.72rem; font-weight: 700; color: var(--muted); }
 
   .capture { margin-top: 0.8rem; text-align: left; }
   .capture-title { font-size: 0.9rem; font-weight: 800; color: var(--ink); }
@@ -236,7 +243,6 @@
   }
   .voice { margin-top: 0.2rem; font-size: 0.75rem; color: var(--muted); }
   .voice.on { color: var(--accent); font-weight: 700; }
-  .btn-quiet.small { margin-top: 0.6rem; }
 
   .section-label {
     margin-top: 1.3rem;
