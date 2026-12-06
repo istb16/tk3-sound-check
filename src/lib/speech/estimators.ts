@@ -3,7 +3,8 @@
  *
  * スコア（点数）ではなく物理量を返す。点数だと推定誤差を測れないため、
  * 「SNRは何dBか」「RT60は何秒か」を返して真値と直接比べられるようにする。
- * 採点は AudioAnalyzer 側の責務。
+ * 採点は使う側の責務（音質チェックの AudioAnalyzer、ルームチェックの room.ts）。
+ * 2つ目の使い手（ルームチェック）が現れたので features/quality から lib へ移した。
  *
  * DOM非依存。Node からそのまま呼べること。
  */
@@ -11,10 +12,10 @@
 import {
   clamp, dbfs, frameRmsList, linearFit, linearRegression, movingAverage, percentile,
   powerDb, rms, stdev,
-} from '../../lib/dsp/stats.ts';
+} from '../dsp/stats.ts';
 import {
   ACTIVITY_RANGE_DB, FFT_SIZE, activePowerSpectrum, bandPowers,
-} from '../../lib/dsp/spectrum.ts';
+} from '../dsp/spectrum.ts';
 
 /** 解析に使うフレーム長[秒] */
 const FRAME_SEC = 0.02;

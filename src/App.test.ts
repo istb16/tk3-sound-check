@@ -105,11 +105,11 @@ describe('シェル — メニュー', () => {
     await expect.element(page.getByText(/耳では分からないことを、その場で数値にする/)).toBeVisible();
   });
 
-  it('3つの機能がすべてタイルとして並ぶ', async () => {
+  it('すべての機能がタイルとして並ぶ', async () => {
     mountApp();
     const names = (): (string | null)[] =>
       [...document.querySelectorAll('.tile-name')].map((el) => el.textContent);
-    await expect.poll(names).toEqual(['音質チェック', 'ボリュームチェック', 'ハウリングチェック']);
+    await expect.poll(names).toEqual(['音質チェック', 'ボリュームチェック', 'ハウリングチェック', 'ルームチェック']);
   });
 
   it('タイルは「マイク・収録」と「会場・PA」の2つの群に分かれて並ぶ', async () => {
@@ -122,7 +122,7 @@ describe('シェル — メニュー', () => {
       return section ? [...section.querySelectorAll('.tile-name')].map((el) => el.textContent) : [];
     };
     await expect.poll(() => groupOf('マイク・収録')).toEqual(['音質チェック']);
-    expect(groupOf('会場・PA')).toEqual(['ボリュームチェック', 'ハウリングチェック']);
+    expect(groupOf('会場・PA')).toEqual(['ボリュームチェック', 'ハウリングチェック', 'ルームチェック']);
     // 群の見出しは見出しとして読み上げられる（看板の h1 の下の h2）
     await expect.element(page.getByRole('heading', { name: /マイク・収録/ })).toBeVisible();
     await expect.element(page.getByRole('heading', { name: /会場・PA/ })).toBeVisible();
@@ -225,13 +225,13 @@ describe('シェル — メニュー', () => {
   });
 });
 
-describe('シェル — スマホで3枚とも一画面に収まる', () => {
+describe('シェル — スマホで全タイルが一画面に収まる', () => {
   /** iPhone SE。いま実用される中で最も背の低い部類 */
   const W = 375, H = 667;
 
   afterEach(async () => { await page.viewport(1280, 800); });
 
-  it('3枚目のタイルの下端が画面内にある', async () => {
+  it('最後のタイルの下端が画面内にある', async () => {
     // スクロールしないと選べないランチャーは、いまより遅い。
     // 「気をつける」で運用すると、次に余白を触った瞬間に黙って壊れる
     await page.viewport(W, H);
@@ -243,7 +243,7 @@ describe('シェル — スマホで3枚とも一画面に収まる', () => {
     const last = tiles()[tiles().length - 1].getBoundingClientRect();
     expect(
       last.bottom,
-      `3枚目の下端が ${last.bottom.toFixed(0)}px（画面は ${H}px）。看板か余白が大きすぎる`,
+      `最後のタイルの下端が ${last.bottom.toFixed(0)}px（画面は ${H}px）。看板か余白が大きすぎる`,
     ).toBeLessThanOrEqual(H);
   });
 
@@ -264,15 +264,15 @@ describe('シェル — スマホで3枚とも一画面に収まる', () => {
     }
   });
 
-  it('PCでは3枚が1行に並ぶ（2列＋歯抜けにしない）', async () => {
-    // 3つは2列に収まらず、必ず1枚余る。幅が親に潰されていると2列になるので、
-    // ここが崩れたら main の幅が壊れている
+  it('PCでは全タイルが1行に並ぶ（折り返して歯抜けにしない）', async () => {
+    // 1枚の群と3枚の群は、折り返すと群ごとに段がずれる。幅が親に潰されていると
+    // 折り返すので、ここが崩れたら main の幅が壊れている
     await page.viewport(1280, 800);
     mountApp();
     const tiles = (): HTMLElement[] => [...document.querySelectorAll('a.tile')] as HTMLElement[];
     await expect.poll(() => tiles().length).toBe(FEATURES.length);
     const tops = tiles().map((t) => Math.round(t.getBoundingClientRect().top));
-    expect(new Set(tops).size, '3枚が同じ行に並んでいない').toBe(1);
+    expect(new Set(tops).size, '全タイルが同じ行に並んでいない').toBe(1);
   });
 
   it('スマホでは1列に並ぶ（横に潰れない）', async () => {
@@ -368,6 +368,18 @@ describe('シェル — 各機能への入口', () => {
 
     await expect.element(page.getByRole('button', { name: '測定を開始' })).toBeVisible();
     await expect.element(page.getByText(/3.2kHzか4.5kHzかは/)).toBeVisible();
+  });
+
+  it('/room はルームチェック本体を出す', async () => {
+    // ルームチェックも開いた時点で聞き始める（広さは測りながら選べる）
+    vi.mocked(startMonitor).mockResolvedValue({
+      stop: vi.fn(), sampleRate: 48000, deviceLabel: 'テスト用マイク', autoGainControl: false,
+    });
+    router.path = '/room';
+    mountApp();
+
+    await expect.element(page.getByText('残響時間（RT60）')).toBeVisible();
+    await expect.element(page.getByText('声と暗騒音の比（SNR）')).toBeVisible();
   });
 });
 

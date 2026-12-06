@@ -24,7 +24,7 @@ import { decodeWav } from './lib/wav.ts';
 import { MANIFEST, REPORT_JSON, REPORT_MD, ROOT, parseArgs } from './lib/paths.ts';
 import {
   estimateClipping, estimateLevel, estimateReverb, estimateSnr, estimateSpectralSlope,
-} from '../src/features/quality/estimators.ts';
+} from '../src/lib/speech/estimators.ts';
 import { detectProvenance } from '../src/features/quality/provenance.ts';
 import {
   analyzeSamples, AXIS_MAX, AXIS_RATIO_PER_UNIT, AXIS_RATIO_UNCERTAINTY,

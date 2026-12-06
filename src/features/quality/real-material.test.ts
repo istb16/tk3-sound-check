@@ -19,7 +19,7 @@ import {
   estimateReverb,
   estimateSnr,
   estimateSpectralSlope,
-} from './estimators.ts';
+} from '../../lib/speech/estimators.ts';
 
 /** 置かれている可能性のあるファイル。無いものは黙って飛ばす */
 const CANDIDATES = [

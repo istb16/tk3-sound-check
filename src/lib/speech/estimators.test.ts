@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { estimateLevel, estimateReverb, estimateSnr } from './estimators.ts';
-import { analyzeSamples } from './AudioAnalyzer.ts';
 
 const SR = 16000;
 /** 製品のマイク録音のサンプルレート。コーパスの16kHzとは分解能が3倍違う */
@@ -135,11 +134,7 @@ describe('estimateReverb', () => {
     expect(est.rt60Sec).not.toBeNull();
     expect(est.events).toBeLessThan(4);
     expect(est.confident).toBe(false);
-
-    const res = analyzeSamples(decayingBursts(0.5, { bursts: 3 }), SR);
-    expect(res.unreliable).toContain('reverb');
-    // 参考値でも満点は与えない（測れていない軸で good を出さないため）
-    expect(res.verdict.level).not.toBe('good');
+    // 採点側の扱い（参考値・満点を与えない）は features/quality/reverb-axis.test.ts
   });
 
   it('自由減衰が無い信号では測定不能として null を返す', () => {
@@ -150,16 +145,6 @@ describe('estimateReverb', () => {
     const est = estimateReverb(data, SR);
     expect(est.rt60Sec).toBeNull();
     expect(est.confident).toBe(false);
-  });
-
-  it('測定不能なら残響軸を参考値として扱い、満点は与えない', () => {
-    const rnd = rng(2);
-    const data = new Float32Array(SR * 4);
-    for (let i = 0; i < data.length; i++) data[i] = 0.1 * rnd();
-    const res = analyzeSamples(data, SR);
-    expect(res.rt60Sec).toBeNull();
-    expect(res.unreliable).toContain('reverb');
-    expect(res.advice.some((a) => a.code === 'reverb-unmeasurable')).toBe(true);
   });
 });
 
