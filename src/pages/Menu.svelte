@@ -91,9 +91,11 @@
   .group { min-inline-size: 0; }
 
   /* 見出しは小さく。読まなくても撃ち分けられる、が先に立つ */
+  /* 見出しは1行に固定する。フォントで幅が変わる環境（CI の Chromium は手元より
+     幅広い字形で描く）で2行に折れると、5枚目が画面の下へ押し出される */
   .group-title {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: baseline;
     gap: 0.15rem 0.5rem;
     margin-block-end: 0.35rem;
@@ -104,6 +106,10 @@
   }
 
   .group-summary {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 0.72rem;
     font-weight: 400;
     letter-spacing: 0;
@@ -123,7 +129,7 @@
     gap: 0.8rem;
     block-size: 100%;
     /* 5枚を 375×667 の一画面に収めるための詰め方。指の的の高さ(64px)は割らない */
-    padding: 0.7rem 0.9rem;
+    padding: 0.6rem 0.9rem;
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--tk-radius);
@@ -177,10 +183,17 @@
     line-height: 1.3;
   }
 
+  /* 説明は2行で切る。375×667 に5枚を収める制約を、フォントの字幅に左右されずに守るため
+     （開く人はどれも知っているので、説明の末尾が欠けても撃ち分けには困らない） */
   .tile-summary {
     font-size: 0.76rem;
     line-height: 1.5;
     color: var(--body);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
 
   .chevron {
