@@ -172,6 +172,8 @@ export type VolumeText = MonitorText & {
   trendSteady: string;
   trendWaiting: string;
   trendNote: string;
+  /** 注記をまとめて畳む欄の見出し */
+  aboutLabel: string;
   placesLabel: string;
   recordPlaceBtn: string;
   /** 測っている最中。残りは声の秒数 */
@@ -262,6 +264,7 @@ export const T: Record<Lang, VolumeText> = {
     trendNote:
       '基準を取らなくても読めます。0 の線は 30〜60秒前の中央値、帯は大きさが変わっていない声でも上下する幅です。' +
       '帯から出たまま戻らなければ、大きさが変わっています。線は声10秒の平均なので、操作は10秒かけて登る坂に見えます。',
+    aboutLabel: 'この数字について',
     placesLabel:    '場所ごとの記録（基準の場所を 0 dB として）',
     recordPlaceBtn: 'この場所を測る',
     placeCapturing: (sec) => `この場所を測っています… 声あと ${sec} 秒ぶん`,
@@ -355,6 +358,7 @@ export const T: Record<Lang, VolumeText> = {
       'Readable without a reference. The 0 line is the median of 30–60 s ago; the band is how much an unchanged ' +
       'voice moves up and down. If the line leaves the band and stays out, the level has changed. The line is a ' +
       '10 s voice average, so a fader move shows as a 10 s ramp.',
+    aboutLabel: 'About these numbers',
     placesLabel:    'Places (the reference place is 0 dB)',
     recordPlaceBtn: 'Measure this place',
     placeCapturing: (sec) => `Measuring this place… ${sec} s of voice to go`,

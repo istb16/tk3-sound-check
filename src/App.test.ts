@@ -515,3 +515,23 @@ describe('使い方の例のページ', () => {
     await expect.element(page.getByRole('link', { name: /使い方の例を見る/ })).toBeVisible();
   });
 });
+
+describe('シェル — スマホで機能の主要な表示とボタンが最初の画面に入る（#29）', () => {
+  // 実機のスマホはブラウザのバーが上下に入るので、375×667 のうち見えるのは 550px 前後。
+  // 機能のテストは機能の部品だけを描くので、上部の帯と機能名を含めた位置はここで見る
+  const VISIBLE = 550;
+  afterEach(async () => { await page.viewport(1280, 800); });
+  const bottom = (sel: string): number => document.querySelector(sel)!.getBoundingClientRect().bottom;
+
+  for (const [w, h] of [[375, 667], [360, 640]] as const) {
+    it(`ボリュームチェック（${w}×${h}）: 開いた直後に「基準を計測する」と「停止」が見える`, async () => {
+      vi.mocked(startMonitor).mockImplementation(async () => ({ stop: vi.fn(), sampleRate: 16000, deviceLabel: 'mic', autoGainControl: false }));
+      await page.viewport(w, h);
+      navigate('/volume');
+      mountApp();
+      await expect.element(page.getByRole('button', { name: '基準を計測する' })).toBeVisible();
+      expect(bottom('.state-title')).toBeLessThanOrEqual(VISIBLE);
+      expect(bottom('.primary-actions')).toBeLessThanOrEqual(VISIBLE);
+    });
+  }
+});
