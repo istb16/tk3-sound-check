@@ -68,7 +68,7 @@
     wakeLock: true,
   });
 
-  const state = $derived(session.state);
+  const monitorState = $derived(session.state);
 
   const errorMsg = $derived(monitorErrorMsg(session.errorKind, session.errorDetail, t));
 
@@ -83,7 +83,7 @@
   const agoLabel = (sec: number): string => (sec < 1 ? t.agoJustNow : t.ago(sec));
 </script>
 
-{#if state === 'stalled'}
+{#if monitorState === 'stalled'}
   <div class="narrow-wrap">
     <div class="panel" role="alert">
       <p class="panel-label stalled-label">{t.stalledTitle}</p>
@@ -109,15 +109,15 @@
       <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
     </div>
   </div>
-{:else if state !== 'listening'}
+{:else if monitorState !== 'listening'}
   <div class="narrow-wrap">
     <div class="panel">
       <p class="note">{t.note}</p>
-      {#if state === 'error'}
+      {#if monitorState === 'error'}
         <p class="error" role="alert">{errorMsg}</p>
       {/if}
-      <button class="btn-primary" onclick={start} disabled={state === 'starting'}>
-        {state === 'error' ? t.retryBtn : t.startBtn}
+      <button class="btn-primary" onclick={start} disabled={monitorState === 'starting'}>
+        {monitorState === 'error' ? t.retryBtn : t.startBtn}
       </button>
     </div>
   </div>

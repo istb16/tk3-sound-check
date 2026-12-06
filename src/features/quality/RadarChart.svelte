@@ -84,7 +84,7 @@
       letter-spacing="0.04em"
       style:fill="var(--body)"
       font-family="system-ui, sans-serif"
-      text-transform="uppercase"
+      style:text-transform="uppercase"
     >{ax.label}</text>
   {/each}
 

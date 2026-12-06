@@ -26,6 +26,10 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
+      # 型の検査。.svelte の中の型の誤りは vitest もビルドも通ってしまう（state と $state の
+      # 衝突が長く残っていた）ので、別に見る。svelte-check は TypeScript 7 を peer に
+      # 認めていないので devDependencies には入れず、npx で自分の TypeScript ごと取ってくる
+      - run: npm run check
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - run: npm run build
