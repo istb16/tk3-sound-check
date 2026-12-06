@@ -99,3 +99,18 @@ export class BiquadCascade {
     return out;
   }
 }
+
+/**
+ * RBJ（Audio EQ Cookbook）のバンドパス（中心での利得 0dB）。
+ * オクターブ幅なら Q = √2。同じものを2段重ねると裾が急になる（帯域ごとの比を取るとき、
+ * 隣の帯域の漏れ込みを減らすため）。
+ */
+export function bandpassRbj(centerHz: number, q: number, sampleRate: number): Biquad {
+  const w = (2 * Math.PI * centerHz) / sampleRate;
+  const alpha = Math.sin(w) / (2 * q);
+  const a0 = 1 + alpha;
+  return {
+    b0: alpha / a0, b1: 0, b2: -alpha / a0,
+    a1: (-2 * Math.cos(w)) / a0, a2: (1 - alpha) / a0,
+  };
+}

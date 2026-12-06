@@ -129,25 +129,7 @@ export function estimateSnr(
 
   if (frames.length < 4) return empty;
 
-  const active = splitActive(frames);
-
-  // 残響が減衰しきるまでのフレームはノイズフロアの推定から除外する。
-  //
-  // ただしガードを厳格に適用すると、間の短い話者では無音がほぼ全部消える。
-  // 実測では残る無音が3〜4フレームまで枯渇し、ノイズパワーの推定が不安定になって
-  // SNRを +13dB 過大評価していた。測れる量が確保できるまでガードを縮める。
-  //
-  // 「無音のうち最も静かなN個を使う」方式も試したが、無音フレームの分布に
-  // 長い下裾があるため選択バイアスが大きく、同じく +13dB の過大評価になった。
-  // ガードを縮めるほうが実測で明確に良い（最大誤差 13.1dB → 4.3dB）。
-  let guardFrames = rt60Sec == null
-    ? 0
-    : Math.round(clamp(rt60Sec, 0, 2) / (frameSize / sampleRate));
-  let usableForNoise = markUsableForNoise(active, guardFrames);
-  while (guardFrames > 0 && countTrue(usableForNoise) < MIN_NOISE_FRAMES) {
-    guardFrames = Math.floor(guardFrames / 2);
-    usableForNoise = markUsableForNoise(active, guardFrames);
-  }
+  const { active, usableForNoise } = noiseFrameMask(frames, sampleRate, rt60Sec);
 
   // ガードを 0 まで縮めても MIN_NOISE_FRAMES に届かないことがある。**そのときは
   // 少数のフレームでも使う。** 下のパーセンタイル代替に落としてはいけない。
@@ -207,6 +189,42 @@ export function estimateSnr(
     silenceRatio: silenceFrames / frames.length,
     noiseFrames: noiseCount,
   };
+}
+
+/**
+ * 20ms フレームの RMS 列を、有音（声）と「ノイズの推定に使える無音」に分ける。
+ * SNR の推定（`estimateSnr`）と、帯域ごとの SNR（ルームチェック）が同じ分け方を使う——
+ * 帯域ごとの値が全帯域の SNR と別の母集団から出ると、両者が食い違って読めない。
+ */
+export function noiseFrameMask(
+  frames: number[], sampleRate: number, rt60Sec?: number | null,
+): { active: boolean[]; usableForNoise: boolean[] } {
+  const frameSize = frameSizeFor(sampleRate);
+  const active = splitActive(frames);
+  // 残響が減衰しきるまでのフレームはノイズフロアの推定から除外する。
+  //
+  // ただしガードを厳格に適用すると、間の短い話者では無音がほぼ全部消える。
+  // 実測では残る無音が3〜4フレームまで枯渇し、ノイズパワーの推定が不安定になって
+  // SNRを +13dB 過大評価していた。測れる量が確保できるまでガードを縮める。
+  //
+  // 「無音のうち最も静かなN個を使う」方式も試したが、無音フレームの分布に
+  // 長い下裾があるため選択バイアスが大きく、同じく +13dB の過大評価になった。
+  // ガードを縮めるほうが実測で明確に良い（最大誤差 13.1dB → 4.3dB）。
+  let guardFrames = rt60Sec == null
+    ? 0
+    : Math.round(clamp(rt60Sec, 0, 2) / (frameSize / sampleRate));
+  let usableForNoise = markUsableForNoise(active, guardFrames);
+  while (guardFrames > 0 && countTrue(usableForNoise) < MIN_NOISE_FRAMES) {
+    guardFrames = Math.floor(guardFrames / 2);
+    usableForNoise = markUsableForNoise(active, guardFrames);
+  }
+
+  return { active, usableForNoise };
+}
+
+/** SNR の推定に使うフレームの長さ[サンプル] */
+export function snrFrameSize(sampleRate: number): number {
+  return frameSizeFor(sampleRate);
 }
 
 /**
