@@ -3,22 +3,12 @@ import {
   BalanceMeter, CALL_DB, CALLABLE_BANDS_HZ, CAPTURE_SPEECH_SEC,
   bandsFor, shapeDiff, standardOctaveDb,
 } from './balance.ts';
-import { BiquadCascade, type Biquad } from '../../lib/dsp/biquad.ts';
+import { BiquadCascade, type Biquad, peakingRbj } from '../../lib/dsp/biquad.ts';
 import { silence, swayingTalk } from '../../test-support/signals.ts';
 
 const SR = 16000;
 
-/** RBJ の山型（peaking）フィルタ。客席の色付けの代わり */
-function peaking(f0: number, gainDb: number, q = 1): Biquad {
-  const A = Math.pow(10, gainDb / 40);
-  const w = (2 * Math.PI * f0) / SR;
-  const alpha = Math.sin(w) / (2 * q);
-  const a0 = 1 + alpha / A;
-  return {
-    b0: (1 + alpha * A) / a0, b1: (-2 * Math.cos(w)) / a0, b2: (1 - alpha * A) / a0,
-    a1: (-2 * Math.cos(w)) / a0, a2: (1 - alpha / A) / a0,
-  };
-}
+const peaking = (f0: number, gainDb: number, q = 1): Biquad => peakingRbj(f0, gainDb, q, SR);
 
 function feed(m: BalanceMeter, x: Float32Array): void {
   for (let i = 0; i + SR / 10 <= x.length; i += SR / 10) m.push(x.subarray(i, i + SR / 10));

@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "check": "npx --yes svelte-check@4.7.9 --fail-on-warnings",
     "fetch-corpus": "node validation/fetch-corpus.ts",
     "fetch-mos-model": "node validation/fetch-mos-model.ts",
     "generate": "node validation/generate.ts",

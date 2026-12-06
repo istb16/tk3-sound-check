@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { analyzeAudio, AXIS_MAX, type AudioScores, type AdviceCode } from './AudioAnalyzer.ts';
+  import { analyzeAudio, AXIS_MAX, type AudioScores, type AdviceCode, type ScoreAxis } from './AudioAnalyzer.ts';
   import { LABELS } from './scores.ts';
   import { T } from './i18n.ts';
   // 共有層。マイクの取り込みと WAV 書き出しは機能に依らない
@@ -26,8 +26,11 @@
   let { lang }: { lang: Lang } = $props();
   const t = $derived(T[lang]);
 
-  let state          = $state<AppState>('idle');
+  let phase          = $state<AppState>('idle');
   let scores         = $state<AudioScores | null>(null);
+  /** レーダーに渡す軸の点数だけを取り出す（助言・判定などの他の項目は渡さない） */
+  const axisScores = (sc: AudioScores): Record<ScoreAxis, number> =>
+    ({ volume: sc.volume, frequency: sc.frequency, clip: sc.clip, noise: sc.noise });
   let errorType      = $state<ErrorKey>('');
   let errorDetail    = $state('');
   let recordProgress = $state(0);
@@ -85,9 +88,9 @@
   async function handleFile(file: File): Promise<void> {
     if (!file.type.match(/audio/i) && !file.name.match(/\.(wav|mp3|ogg|webm|flac|aac)$/i)) {
       errorType = 'invalid-file'; errorDetail = '';
-      state = 'error'; return;
+      phase = 'error'; return;
     }
-    state = 'analyzing'; errorType = '';
+    phase = 'analyzing'; errorType = '';
     rawCapture = true; // ファイル入力は復号のみ。取り込み経路による劣化はない
     const url = URL.createObjectURL(file);
     try {
@@ -95,18 +98,18 @@
       if (disposed) { URL.revokeObjectURL(url); return; }
       scores = result;
       audioUrl = url;
-      state = 'done';
+      phase = 'done';
     } catch (e) {
       if (disposed) { URL.revokeObjectURL(url); return; }
       URL.revokeObjectURL(url);
       errorType = 'analysis-failed';
       errorDetail = e instanceof Error ? e.message : String(e);
-      state = 'error';
+      phase = 'error';
     }
   }
 
   async function startRecording(): Promise<void> {
-    state = 'recording'; errorType = ''; errorDetail = ''; recordProgress = 0;
+    phase = 'recording'; errorType = ''; errorDetail = ''; recordProgress = 0;
     const abort = new AbortController();
     recordAbort = abort;
     try {
@@ -116,7 +119,7 @@
       if (disposed) return;
       const { buffer, blob } = rec;
       rawCapture = rec.rawCapture;
-      state = 'analyzing';
+      phase = 'analyzing';
       const result = await analyzeAudio(buffer);
       // 解析の間に離脱されていたら、ここから先のURLは誰も解放できない
       if (disposed) return;
@@ -126,13 +129,13 @@
       // こちらを保存する。
       wavUrl = URL.createObjectURL(encodeWavFloat32(buffer.getChannelData(0), buffer.sampleRate));
       wavName = wavFileName(new Date());
-      state = 'done';
+      phase = 'done';
     } catch (e) {
       // 自分で打ち切ったものをエラーとして見せない
       if (disposed || (e instanceof Error && e.name === RECORDING_ABORTED)) return;
       errorType = e instanceof Error && e.name === 'NotAllowedError' ? 'mic-denied' : 'recording-failed';
       errorDetail = e instanceof Error ? e.message : String(e);
-      state = 'error';
+      phase = 'error';
     } finally {
       if (recordAbort === abort) recordAbort = null;
     }
@@ -147,7 +150,7 @@
   function reset(): void {
     if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
     if (wavUrl) { URL.revokeObjectURL(wavUrl); wavUrl = null; wavName = ''; }
-    state = 'idle'; scores = null; errorType = ''; errorDetail = ''; recordProgress = 0;
+    phase = 'idle'; scores = null; errorType = ''; errorDetail = ''; recordProgress = 0;
     rawCapture = true;
   }
 
@@ -166,28 +169,28 @@
   });
 </script>
 
-{#if state === 'idle' || state === 'error'}
+{#if phase === 'idle' || phase === 'error'}
   <div class="narrow-wrap">
     <AudioInput
       {t}
       recordDuration={RECORD_DURATION}
-      errorMsg={state === 'error' ? errorMsg : ''}
+      errorMsg={phase === 'error' ? errorMsg : ''}
       onFile={handleFile}
       onRecord={startRecording}
     />
   </div>
-{:else if state === 'recording'}
+{:else if phase === 'recording'}
   <div class="narrow-wrap">
     <StatusPanel type="recording" progress={recordProgress} durationSec={RECORD_DURATION / 1000} />
     <!-- 録音中も読み上げ文を出す。消えると話す内容を思い出しながら喋ることになり、
          間の取り方が不自然になる。無音区間が無いとSNRも残響も測れない。 -->
     <MicGuide {t} />
   </div>
-{:else if state === 'analyzing'}
+{:else if phase === 'analyzing'}
   <div class="narrow-wrap">
     <StatusPanel type="analyzing" />
   </div>
-{:else if state === 'done' && scores}
+{:else if phase === 'done' && scores}
   <!-- 2列に切り替える判断は、ビューポートではなく**この領域の幅**で行う。
        画面が広くても main の幅は 55vw なので、ビューポートで判断すると
        1列ぶんの幅しか無いのに2列に割ってしまう -->
@@ -223,7 +226,7 @@
     <div><VerdictPanel {scores} {t} /></div>
     <div class="panel chart-panel">
       <p class="panel-label">SPECTRUM</p>
-      <RadarChart scores={scores} labels={LABELS} displayLabels={t.radarLabels} maxes={AXIS_MAX} size={255} />
+      <RadarChart scores={axisScores(scores)} labels={LABELS} displayLabels={t.radarLabels} maxes={AXIS_MAX} size={255} />
     </div>
     <div><ScoreBreakdown {scores} {t} {unreliable} /></div>
     {#if scores.advice.length > 0}

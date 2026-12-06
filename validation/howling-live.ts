@@ -23,61 +23,41 @@
  * 出力: validation/howling-live.md （git管理下）
  */
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { decodeWav } from './lib/wav.ts';
 import { resample } from './lib/dsp.ts';
 import { makeRng } from './lib/rng.ts';
 import { ROOT } from './lib/paths.ts';
+import { HOLDOUT_SPEAKERS, TUNE_SPEAKERS, VCTK_SR, loadVctk, requireVctk, speakerFiles, trimSilence } from './lib/vctk.ts';
+import { gaussian } from './lib/room-sim.ts';
 import { HowlingDetector, type HowlingTuning } from '../src/features/howling/detector.ts';
 import { fft } from '../src/lib/dsp/fft.ts';
+import { BiquadCascade, highpassRbj, lowpassRbj } from '../src/lib/dsp/biquad.ts';
 
-const DIR = resolve(ROOT, 'fixtures', 'vctk');
 const OUT = resolve(ROOT, 'validation', 'howling-live.md');
-const SR = 16000;
+const SR = VCTK_SR;
 const DET_SR = 48000;
 const TALK_SEC = 30;
 const STEP_AT_SEC = 15;
 
-const TUNE = ['p234', 'p237', 'p245', 'p248', 'p263', 'p272'];
-const HOLDOUT = ['p241', 'p251', 'p260', 'p281', 'p299', 'p305'];
+const TUNE = [...TUNE_SPEAKERS];
+const HOLDOUT = [...HOLDOUT_SPEAKERS];
 
 // --------------------------------------------------------------------------
 // 素材
 // --------------------------------------------------------------------------
 
-function load(path: string): Float32Array {
-  const b = readFileSync(path);
-  const w = decodeWav(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-  return w.samples;
-}
 
-function trim(x: Float32Array): Float32Array {
-  const win = 320;
-  let peak = 0;
-  const lv: number[] = [];
-  for (let i = 0; i + win <= x.length; i += win) {
-    let s = 0;
-    for (let j = i; j < i + win; j++) s += x[j] * x[j];
-    const r = Math.sqrt(s / win);
-    lv.push(r);
-    if (r > peak) peak = r;
-  }
-  let a = 0, b = lv.length - 1;
-  while (a < b && lv[a] < peak * 0.03) a++;
-  while (b > a && lv[b] < peak * 0.03) b--;
-  return x.slice(a * win, (b + 1) * win);
-}
 
 function talk(spk: string, seed: number): Float32Array {
-  const files = readdirSync(DIR).filter((f) => f.startsWith(`vctk-files-${spk}-`)).sort();
+  const files = speakerFiles(spk);
   const rng = makeRng(seed);
   const out = new Float32Array(TALK_SEC * SR);
   let n = 0;
   for (const f of files) {
     if (n >= out.length) break;
-    const u = trim(load(resolve(DIR, f)));
+    const u = trimSilence(loadVctk(f));
     out.set(u.subarray(0, Math.max(0, Math.min(u.length, out.length - n))), n);
     n += u.length + Math.round((0.3 + rng() * 1.2) * SR);
   }
@@ -88,10 +68,6 @@ function talk(spk: string, seed: number): Float32Array {
   return out.map((v) => v * g);
 }
 
-function gaussian(rng: () => number): number {
-  const u = rng() || 1e-12;
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
-}
 
 /**
  * スピーカーからマイクまでのループの応答（16kHz）。遅れ 4〜8ms の直接音と、
@@ -107,22 +83,8 @@ function loopResponse(seed: number): Float32Array {
   const decay = Math.log(1000) / (rt * SR);
   h[delay] = 1;
   for (let i = delay + 1; i < len; i++) h[i] = 0.35 * gaussian(rng) * Math.exp(-decay * (i - delay));
-  // 帯域: 2次の HPF 150Hz と LPF 6kHz（双一次、RBJ）
-  const biq = (kind: 'lp' | 'hp', f0: number) => {
-    const w = (2 * Math.PI * f0) / SR, al = Math.sin(w) / Math.SQRT2, c = Math.cos(w), a0 = 1 + al;
-    const b0 = kind === 'lp' ? (1 - c) / 2 : (1 + c) / 2, b1 = kind === 'lp' ? 1 - c : -(1 + c);
-    return [b0 / a0, b1 / a0, b0 / a0, (-2 * c) / a0, (1 - al) / a0];
-  };
-  for (const [b0, b1, b2, a1, a2] of [biq('hp', 150), biq('lp', 6000)]) {
-    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-    for (let i = 0; i < len; i++) {
-      const x = h[i];
-      const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-      x2 = x1; x1 = x; y2 = y1; y1 = y;
-      h[i] = y;
-    }
-  }
-  return h;
+  // 帯域: 2次の HPF 150Hz と LPF 6kHz（RBJ）
+  return new BiquadCascade([highpassRbj(150, SR), lowpassRbj(6000, SR)]).process(h);
 }
 
 /** ループの応答の振幅スペクトル（周波数[Hz]ごと） */
@@ -345,9 +307,5 @@ function report(): void {
   console.log(`書き出し: ${OUT}`);
 }
 
-if (!existsSync(DIR) || readdirSync(DIR).length === 0) {
-  console.error(`素材がありません: ${DIR}`);
-  console.error('npm run fetch-corpus -- --source=vctk-files --limit=90');
-  process.exit(1);
-}
+requireVctk();
 report();

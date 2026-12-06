@@ -16,83 +16,39 @@
  * 出力: validation/volume-speech.md （git管理下）
  */
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { decodeWav } from './lib/wav.ts';
 import { fftConvolve } from './lib/dsp.ts';
 import { makeRng } from './lib/rng.ts';
 import { ROOT, parseArgs } from './lib/paths.ts';
+import { HOLDOUT_SPEAKERS, TUNE_SPEAKERS, VCTK_SR, joinUtterances, requireVctk, speakerFiles } from './lib/vctk.ts';
+import { gaussian, pinkNoise } from './lib/room-sim.ts';
 import {
   STEP_Z, TREND_BAND_K, UNCERTAINTY_K, VolumeMeter, trendBaseline,
 } from '../src/features/volume/level.ts';
 
-const DIR = resolve(ROOT, 'fixtures', 'vctk');
 const OUT = resolve(ROOT, 'validation', 'volume-speech.md');
-const SR = 16000;
+const SR = VCTK_SR;
 const CHUNK = SR / 10;
 const DURATION_SEC = 300;
 /** 基準を押す時刻と、操作する時刻[秒] */
 const REF_AT_SEC = 20;
 const STEP_AT_SEC = 150;
 
-const TUNE = ['p234', 'p237', 'p245', 'p248', 'p263', 'p272'];
-const HOLDOUT = ['p241', 'p251', 'p260', 'p281', 'p299', 'p305'];
+const TUNE = [...TUNE_SPEAKERS];
+const HOLDOUT = [...HOLDOUT_SPEAKERS];
 
 // --------------------------------------------------------------------------
 // 素材
 // --------------------------------------------------------------------------
 
-function load(path: string): Float32Array {
-  const b = readFileSync(path);
-  const w = decodeWav(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-  if (w.sampleRate !== SR) throw new Error(`${path}: ${w.sampleRate}Hz`);
-  return w.samples;
-}
 
-/** 前後の無音を落とす。間はこちらで決めた長さを挟むため */
-function trim(x: Float32Array): Float32Array {
-  const win = 320;
-  const lv: number[] = [];
-  let peak = 0;
-  for (let i = 0; i + win <= x.length; i += win) {
-    let s = 0;
-    for (let j = i; j < i + win; j++) s += x[j] * x[j];
-    const r = Math.sqrt(s / win);
-    lv.push(r);
-    if (r > peak) peak = r;
-  }
-  let a = 0;
-  let b = lv.length - 1;
-  while (a < b && lv[a] < peak * 0.03) a++;
-  while (b > a && lv[b] < peak * 0.03) b--;
-  return x.slice(a * win, (b + 1) * win);
-}
 
-function speakerFiles(spk: string): string[] {
-  return readdirSync(DIR).filter((f) => f.startsWith(`vctk-files-${spk}-`)).sort();
-}
 
 /** 話者の文を間を空けて並べる。レベルには一切触れない（録ったままの揺れを残す） */
 function lecture(spk: string, seed: number): Float32Array {
-  const files = speakerFiles(spk);
-  if (files.length === 0) throw new Error(`素材がありません: ${spk}`);
-  const rng = makeRng(seed);
-  const parts: Float32Array[] = [];
-  let n = 0;
-  let k = 0;
-  while (n < DURATION_SEC * SR) {
-    const u = trim(load(resolve(DIR, files[k++ % files.length])));
-    parts.push(u);
-    n += u.length;
-    const gap = new Float32Array(Math.round((0.3 + rng() * 1.2) * SR));
-    parts.push(gap);
-    n += gap.length;
-  }
-  const out = new Float32Array(n);
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return normalize(out.subarray(0, DURATION_SEC * SR));
+  return normalize(joinUtterances(speakerFiles(spk), DURATION_SEC, seed));
 }
 
 function normalize(x: Float32Array, rms = 0.05): Float32Array {
@@ -102,10 +58,6 @@ function normalize(x: Float32Array, rms = 0.05): Float32Array {
   return x.map((v) => v * g);
 }
 
-function gaussian(rng: () => number): number {
-  const u = rng() || 1e-12;
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
-}
 
 /** RT60 秒の指数減衰ノイズの残響。直達1に対して残響のエネルギーも1 */
 function hall(x: Float32Array, rt60 = 1.4, seed = 7): Float32Array {
@@ -123,18 +75,7 @@ function hall(x: Float32Array, rt60 = 1.4, seed = 7): Float32Array {
 
 /** Voss-McCartney 近似のピンクノイズ（Paul Kellet の係数） */
 function pink(seconds: number, seed = 3): Float32Array {
-  const rng = makeRng(seed);
-  const out = new Float32Array(seconds * SR);
-  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-  for (let i = 0; i < out.length; i++) {
-    const w = gaussian(rng);
-    b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
-    b2 = 0.969 * b2 + w * 0.153852;    b3 = 0.8665 * b3 + w * 0.3104856;
-    b4 = 0.55 * b4 + w * 0.5329522;    b5 = -0.7616 * b5 - w * 0.016898;
-    out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
-    b6 = w * 0.115926;
-  }
-  return normalize(out);
+  return normalize(pinkNoise(seconds * SR, seed));
 }
 
 function withStep(x: Float32Array, db: number): Float32Array {
@@ -518,9 +459,5 @@ function report(): void {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (!existsSync(DIR) || readdirSync(DIR).length === 0) {
-  console.error(`素材がありません: ${DIR}`);
-  console.error('npm run fetch-corpus -- --source=vctk-files --limit=90');
-  process.exit(1);
-}
+requireVctk();
 if (args.sweep === true) sweep(); else report();

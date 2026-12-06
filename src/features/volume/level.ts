@@ -14,6 +14,7 @@
  */
 
 import { dbfs, maxAbs, percentile } from '../../lib/dsp/stats.ts';
+import { PlaceCapture } from './place.ts';
 import { AWeightingFilter } from '../../lib/dsp/weighting.ts';
 import { FrameSplitter, RingWindow, SampleRing } from '../../lib/stream/frames.ts';
 import { blackmanHarrisWindow, fft } from '../../lib/dsp/fft.ts';
@@ -563,22 +564,7 @@ export const TREND_POINTS = 60;
  */
 export const TREND_BAND_K = 3.5;
 
-/**
- * 場所の測定で、基準より何 dB 下まで有音とみなしてよいか（ゲートの床を基準から下げる量）。
- *
- * 比較の窓のゲートは床を基準に固定している（`gateThresholdDb`）。そのままだと、基準から
- * 9dB 小さい席では声の弱いほうの音節が床の下に落ち、強い音節だけが平均されて**差が
- * 小さく出る**（実測 VCTK: 真値 -9dB の席が -1dB 前後と出た）。遠い席が 6〜10dB
- * 小さいのは普通なので、場所の測定では床をこのぶん下げ、**その場所で測った音の p95**
- * から `ACTIVE_RANGE_DB` 下を有音とする。
- *
- * 床そのものは残す——間が続いたときに暗騒音を有音と数えないため（`gateThresholdDb` の
- * 注記と同じ理由）。基準の 24dB 下（= 12 + 12）まで追える。
- */
-export const PLACE_EXTRA_RANGE_DB = 12;
-
-/** 場所の測定で、ゲートを引く前に要る実時間のフレーム数（2秒）。p95 を当てにできる最小 */
-const PLACE_MIN_FRAMES = 20;
+export { PLACE_EXTRA_RANGE_DB } from './place.ts';
 
 /**
  * 場所ごとの記録の1件。基準を取った場所から席を移り、**押してから先の声10秒ぶん**で
@@ -957,11 +943,7 @@ export class VolumeMeter {
 
   /** 保持している差。窓が満たされている間ずっと更新し、満たされなくなったら止める */
   /** 場所の測定。基準の測定と同じく、押してから先の有音フレームだけを積む */
-  private placeCapturing = false;
-  /** 押してから届いた**全フレーム**。有音かどうかはこの中の p95 で決め直す */
-  private placeFrames: { levelDb: number; power: number; bands: number[]; at: number }[] = [];
-  /** いま有音とみなしているフレームの数（残り秒数の表示用） */
-  private placeActive = 0;
+  private place: PlaceCapture | null = null;
   private placeSeq = 0;
   private placeResult: PlaceReading | null = null;
 
@@ -1054,56 +1036,37 @@ export class VolumeMeter {
    */
   beginPlace(): boolean {
     if (this.reference === null || this.refCapturing) return false;
-    this.placeCapturing = true;
-    this.placeFrames = [];
-    this.placeActive = 0;
+    this.place = new PlaceCapture({
+      referenceDb: this.reference.db,
+      windowFrames: ACTIVE_WINDOW_FRAMES,
+      maxSpanFrames: ACTIVE_MAX_SPAN_FRAMES,
+      rangeDb: ACTIVE_RANGE_DB,
+      floorDb: FLOOR_DB,
+    });
     return true;
   }
 
   /** この場所の測定を中止する */
   cancelPlace(): void {
-    this.placeCapturing = false;
-    this.placeFrames = [];
-    this.placeActive = 0;
+    this.place = null;
   }
 
   /**
-   * 場所の測定に1フレーム積み、有音が声10秒ぶんたまったら結果を出す。
-   *
-   * 有音の判定は比較の窓とは別にする（`PLACE_EXTRA_RANGE_DB`）。押してから先の音だけで
-   * p95 を取るので、前の席の大きい声に閾値を引きずられない。
+   * 場所の測定に1フレーム積み、声10秒ぶんが揃ったら、比較の窓と同じ規則で差を出す。
+   * どのフレームをその場所の声とするかは `PlaceCapture` が決める。
    */
   private pushPlaceFrame(levelDb: number, power: number): void {
     const ref = this.reference;
-    if (ref === null) { this.cancelPlace(); return; }
-    // 帯域は有音かどうかが後から決まるので、全フレームで取る
-    this.placeFrames.push({ levelDb, power, bands: this.currentBands(), at: this.frames });
-    const oldest = this.frames - ACTIVE_MAX_SPAN_FRAMES;
-    while (this.placeFrames.length > 0 && this.placeFrames[0].at < oldest) this.placeFrames.shift();
-    if (this.placeFrames.length < PLACE_MIN_FRAMES) { this.placeActive = 0; return; }
-
-    const levels = this.placeFrames.map((f) => f.levelDb).filter((v) => v > FLOOR_DB);
-    if (levels.length === 0) { this.placeActive = 0; return; }
-    const p95 = percentile(levels, 0.95);
-    const threshold = Math.max(p95, ref.db - PLACE_EXTRA_RANGE_DB) - ACTIVE_RANGE_DB;
-    const active = this.placeFrames.filter((f) => f.levelDb > FLOOR_DB && f.levelDb >= threshold);
-    this.placeActive = active.length;
-    if (active.length < ACTIVE_WINDOW_FRAMES) return;
-
-    const used = active.slice(-ACTIVE_WINDOW_FRAMES);
-    const powers = used.map((f) => f.power);
-    const mean = powers.reduce((a, b) => a + b, 0) / powers.length;
-    const nBands = used[0].bands.length;
-    const bands = new Array<number>(nBands).fill(0);
-    for (const f of used) for (let i = 0; i < nBands; i++) bands[i] += f.bands[i];
-    for (let i = 0; i < nBands; i++) bands[i] /= used.length;
-
+    if (ref === null || this.place === null) { this.cancelPlace(); return; }
+    const got = this.place.push(levelDb, power, this.currentBands(), this.frames);
+    if (got === null) return;
+    const mean = got.powers.reduce((a, b) => a + b, 0) / got.powers.length;
     this.placeResult = {
       seq: ++this.placeSeq,
       diffDb: (mean > 0 ? dbfs(Math.sqrt(mean)) : FLOOR_DB) - ref.db,
       uncertaintyDb: uncertaintyDb(this.spread(), this.uncertaintyK),
-      unsettled: detectStep(powers, this.spread(), this.stepZ).stepDb !== 0,
-      differentSound: shapeDistanceDb(shapeOf(bands), ref.shape) >= SHAPE_DISTANCE_DB,
+      unsettled: detectStep(got.powers, this.spread(), this.stepZ).stepDb !== 0,
+      differentSound: shapeDistanceDb(shapeOf(got.meanBands), ref.shape) >= SHAPE_DISTANCE_DB,
     };
     this.cancelPlace();
   }
@@ -1200,7 +1163,7 @@ export class VolumeMeter {
         if (this.refPowers.length >= ACTIVE_WINDOW_FRAMES) this.finishReference();
       }
     }
-    if (this.placeCapturing) this.pushPlaceFrame(levelDb, power);
+    if (this.place !== null) this.pushPlaceFrame(levelDb, power);
     this.active.expire(this.frames);
     if (this.refCapturing) this.expireReferenceFrames();
 
@@ -1388,9 +1351,9 @@ export class VolumeMeter {
         : 0,
       referenceResult: this.reference,
 
-      placeCapturing: this.placeCapturing,
-      placeRemainingSec: this.placeCapturing
-        ? (Math.max(0, ACTIVE_WINDOW_FRAMES - this.placeActive) * FRAME_MS) / 1000
+      placeCapturing: this.place !== null,
+      placeRemainingSec: this.place !== null
+        ? (this.place.remainingFrames * FRAME_MS) / 1000
         : 0,
       placeResult: this.placeResult,
 
