@@ -5,7 +5,15 @@
  * 新しい機能を足すときにこのファイルを触らなくて済むようにしている。
  */
 
+import type { FeatureGroup } from '../features/registry.ts';
+
 export type Lang = 'ja' | 'en';
+
+export interface GroupText {
+  name: string;
+  /** 群の見出しの横に置く一句。何を直すための道具かを言う */
+  summary: string;
+}
 
 export type ShellText = {
   /**
@@ -26,6 +34,11 @@ export type ShellText = {
    */
   tagline: string;
   menuLead: string;
+  /**
+   * メニューの群の名前。**群は機能ではなくメニューの構造**なので、機能の i18n ではなく
+   * シェルが持つ。機能を足すときに触るのは registry の `group` だけで済む。
+   */
+  groups: Record<FeatureGroup, GroupText>;
   /** 機能ページから戻る先の名前。行き先を言うので「SOUND CHECK」ではない */
   backToMenu: string;
 };
@@ -40,6 +53,10 @@ export const SHELL: Record<Lang, ShellText> = {
       '耳では分からないことを、その場で数値にする。\n' +
       '会議の録音環境から、会場のPAまで。',
     menuLead:        '調べたいものを選んでください。',
+    groups: {
+      mic:   { name: 'マイク・収録', summary: 'この入力で録れた声を評価する' },
+      venue: { name: '会場・PA',     summary: '客席にどう届いているかを測る' },
+    },
     backToMenu:      'メニュー',
   },
   en: {
@@ -48,6 +65,10 @@ export const SHELL: Record<Lang, ShellText> = {
       "Put a number on what your ears can't tell apart.\n" +
       'From meeting rooms to the PA in the hall.',
     menuLead:        'Pick what you want to measure.',
+    groups: {
+      mic:   { name: 'Mic & recording', summary: 'Judge the voice as this input captures it' },
+      venue: { name: 'Venue & PA',      summary: 'Measure how it reaches the audience' },
+    },
     backToMenu:      'Menu',
   },
 };

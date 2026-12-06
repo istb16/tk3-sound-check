@@ -6,16 +6,25 @@
    * 「説明」ではなく「読まずに撃ち分けられること」。3枚が同じ形・同じ色だと
    * 毎回**読んで**選ばされるので、アイコンの形と色を最大限に散らしてある。
    *
+   * タイルは**何を直すための道具か**で2つの群に分けて並べる（マイク・収録／会場・PA）。
+   * 群の見出しは読み飛ばしても撃ち分けに困らない小ささに留める——開く人は3つとも
+   * 知っているので、見出しは初めての人のための地図であって、選ぶ手順ではない。
+   *
    * 375×667（iPhone SE）で3枚とも一画面に収まることが制約である。
    * スクロールしないと選べないランチャーは、いまより遅い。
    * この制約は App.test.ts が機械的に守っている。
    */
   import { SHELL, type Lang } from '../shell/i18n.ts';
   import { navigate } from '../shell/router.svelte.ts';
-  import { FEATURES } from '../features/registry.ts';
+  import { FEATURES, GROUPS } from '../features/registry.ts';
 
   let { lang }: { lang: Lang } = $props();
   const s = $derived(SHELL[lang]);
+
+  /** 機能が1つも無い群は出さない（見出しだけの棚を並べない） */
+  const groups = GROUPS
+    .map((id) => ({ id, features: FEATURES.filter((f) => f.group === id) }))
+    .filter((g) => g.features.length > 0);
 
   /**
    * 本物のリンクとして置きつつ、クリックはルーターで処理する。
@@ -33,31 +42,41 @@
 
 <p class="lead">{s.menuLead}</p>
 
-<ul class="tiles">
-  {#each FEATURES as feature (feature.id)}
-    {@const Icon = feature.icon}
-    <li>
-      <a
-        class="tile"
-        href={feature.path}
-        style="--tile-accent: {feature.accent}"
-        onclick={(e) => go(e, feature.path)}
-      >
-        <span class="chip"><Icon /></span>
-        <span class="tile-body">
-          <span class="tile-name">{feature.text[lang].name}</span>
-          <span class="tile-summary">{feature.text[lang].summary}</span>
-        </span>
-        <span class="chevron" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none">
-            <path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="2"
-                  stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </span>
-      </a>
-    </li>
+<div class="groups">
+  {#each groups as group (group.id)}
+    <section class="group" style="--count: {group.features.length}" aria-labelledby="group-{group.id}">
+      <h2 class="group-title" id="group-{group.id}">
+        {s.groups[group.id].name}
+        <span class="group-summary">{s.groups[group.id].summary}</span>
+      </h2>
+      <ul class="tiles">
+        {#each group.features as feature (feature.id)}
+          {@const Icon = feature.icon}
+          <li>
+            <a
+              class="tile"
+              href={feature.path}
+              style="--tile-accent: {feature.accent}"
+              onclick={(e) => go(e, feature.path)}
+            >
+              <span class="chip"><Icon /></span>
+              <span class="tile-body">
+                <span class="tile-name">{feature.text[lang].name}</span>
+                <span class="tile-summary">{feature.text[lang].summary}</span>
+              </span>
+              <span class="chevron" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+    </section>
   {/each}
-</ul>
+</div>
 
 <style>
   .lead {
@@ -66,11 +85,43 @@
     text-align: center;
   }
 
+  /* 群を横に並べ、幅が足りなければ折り返す。群の伸び方をタイルの枚数に比例させるので、
+     PCでは 1枚の群と2枚の群が1行に収まり、3枚が同じ高さに並ぶ（2列＋歯抜けにしない）。
+     スマホでは群ごとに折り返し、タイルは1列になる */
+  .groups {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem 0.7rem;
+  }
+
+  .group {
+    flex: var(--count) 1 calc(var(--count) * 280px + (var(--count) - 1) * 0.7rem);
+    min-inline-size: 0;
+  }
+
+  /* 見出しは小さく。読まなくても撃ち分けられる、が先に立つ */
+  .group-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 0.5rem;
+    margin-block-end: 0.4rem;
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: var(--ink);
+  }
+
+  .group-summary {
+    font-size: 0.72rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--muted);
+  }
+
   .tiles {
     list-style: none;
     display: grid;
-    /* 3つは2列に収まらない（必ず歯抜けになる）。幅で決めれば、
-       スマホは1列、PCは3列に自然に落ちる */
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 0.7rem;
   }

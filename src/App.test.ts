@@ -19,7 +19,7 @@ import './shell/tk-base.css';
 import './shell/app.css';
 import App from './App.svelte';
 import { router, normalizePath } from './shell/router.svelte.ts';
-import { FEATURES } from './features/registry.ts';
+import { FEATURES, GROUPS } from './features/registry.ts';
 import { decodeFile, startMonitor } from './lib/audio/capture.ts';
 import { analyzeAudio, type AudioScores } from './features/quality/AudioAnalyzer.ts';
 
@@ -110,6 +110,27 @@ describe('シェル — メニュー', () => {
     const names = (): (string | null)[] =>
       [...document.querySelectorAll('.tile-name')].map((el) => el.textContent);
     await expect.poll(names).toEqual(['音質チェック', 'ボリュームチェック', 'ハウリングチェック']);
+  });
+
+  it('タイルは「マイク・収録」と「会場・PA」の2つの群に分かれて並ぶ', async () => {
+    // 何を直すための道具かで分ける。マイクを替えれば直るものと、部屋や鳴らし方を
+    // 変えないと直らないものを同じ棚に並べない（#16）
+    mountApp();
+    const groupOf = (title: string): (string | null)[] => {
+      const section = [...document.querySelectorAll('section.group')]
+        .find((el) => el.querySelector('.group-title')?.textContent?.includes(title));
+      return section ? [...section.querySelectorAll('.tile-name')].map((el) => el.textContent) : [];
+    };
+    await expect.poll(() => groupOf('マイク・収録')).toEqual(['音質チェック']);
+    expect(groupOf('会場・PA')).toEqual(['ボリュームチェック', 'ハウリングチェック']);
+    // 群の見出しは見出しとして読み上げられる（看板の h1 の下の h2）
+    await expect.element(page.getByRole('heading', { name: /マイク・収録/ })).toBeVisible();
+    await expect.element(page.getByRole('heading', { name: /会場・PA/ })).toBeVisible();
+  });
+
+  it('どの機能もどれかの群に属し、群には機能がある', () => {
+    for (const f of FEATURES) expect(GROUPS, f.id).toContain(f.group);
+    for (const g of GROUPS) expect(FEATURES.some((f) => f.group === g), g).toBe(true);
   });
 
   it('知らないパスはメニューに落とす', async () => {
