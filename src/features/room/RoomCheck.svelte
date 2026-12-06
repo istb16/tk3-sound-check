@@ -16,6 +16,8 @@
   import type { Lang } from '../../shell/i18n.ts';
   import { DEFAULT_STALL_MS, MonitorSession } from '../../lib/audio/session.svelte.ts';
   import { monitorErrorMsg } from '../common-text.ts';
+  import { formatOctaveBand } from '../../lib/dsp/octave.ts';
+  import { BAND_SNR_CALL_DB, BAND_SNR_MAX_DB, BAND_SNR_MIN_DB } from './band-snr.ts';
   import { T } from './i18n.ts';
   import {
     EMPTY_ROOM_STATE, ROOM_VOLUME_M3, RoomMeter,
@@ -91,6 +93,15 @@
   /** 直し方。確定した評価にだけ出す（参考値で直し方を指示しない） */
   const showReverbAdvice = $derived(!reverbTentative && (reverbRating === 'long' || reverbRating === 'too-long'));
   const showNoiseAdvice = $derived(!snrTentative && (snrRating === 'usable' || snrRating === 'poor'));
+  /** 帯域ごとの SNR。値が1つでも出ていれば欄を出す */
+  const bandRows = $derived(readout.bands.map((hz, i) => ({ hz, db: readout.bandSnrDb[i] ?? null })));
+  const hasBands = $derived(bandRows.some((r) => r.db !== null));
+  /** 境界未満の帯域。窓が埋まるまでは言わない（参考値で騒音源を探させない） */
+  const lowBands = $derived(filling ? [] : bandRows.filter((r) => r.db !== null && r.db < BAND_SNR_CALL_DB));
+  const bandRatio = (db: number): number =>
+    Math.max(0, Math.min(1, (db - BAND_SNR_MIN_DB) / (BAND_SNR_MAX_DB - BAND_SNR_MIN_DB)));
+  const fmtBand = (db: number): string => (db >= BAND_SNR_MAX_DB ? `${BAND_SNR_MAX_DB}+` : `${Math.round(db)}`);
+
   const settled = $derived(!filling && readout.rt60Sec !== null && readout.rt60Confident && readout.snrDb !== null);
 </script>
 
@@ -171,6 +182,37 @@
         <p class="hint left">{t.snrNote}</p>
       </section>
 
+      {#if hasBands}
+        <!-- 帯域ごとの声と暗騒音の比 -->
+        <section class="metric" aria-labelledby="room-band-snr">
+          <p class="section-label" id="room-band-snr">{t.bandSnrLabel}</p>
+          <ul class="band-list" class:tentative={filling}>
+            {#each bandRows as r (r.hz)}
+              <li class="band-row" class:low={!filling && r.db !== null && r.db < BAND_SNR_CALL_DB}>
+                <span class="band-name">{formatOctaveBand(r.hz)}</span>
+                <span class="band-track" aria-hidden="true">
+                  {#if r.db !== null}<span class="band-fill" style:width="{bandRatio(r.db) * 100}%"></span>{/if}
+                  <span class="band-line" style:left="{bandRatio(BAND_SNR_CALL_DB) * 100}%"></span>
+                </span>
+                <span class="band-val">{r.db === null ? t.bandSnrUnknown : `${fmtBand(r.db)} dB`}</span>
+              </li>
+            {/each}
+          </ul>
+          {#if !filling}
+            {#if lowBands.length > 0}
+              <ul class="advice">
+                {#each lowBands as r (r.hz)}
+                  <li><strong>{t.bandSnrLow(formatOctaveBand(r.hz), String(Math.round(r.db!)))}</strong>。{t.bandSnrSource(r.hz)}</li>
+                {/each}
+              </ul>
+            {:else if bandRows.every((r) => r.db !== null)}
+              <p class="hint left">{t.bandSnrAllOk(String(BAND_SNR_CALL_DB))}</p>
+            {/if}
+          {/if}
+          <p class="hint left">{t.bandSnrNote}</p>
+        </section>
+      {/if}
+
       {#if showReverbAdvice || showNoiseAdvice || settled}
         <p class="section-label">{t.adviceLabel}</p>
         {#if showReverbAdvice || showNoiseAdvice}
@@ -199,6 +241,30 @@
 {/if}
 
 <style>
+  .band-list { margin-top: 0.4rem; list-style: none; }
+  .band-list.tentative { opacity: 0.55; }
+  .band-row {
+    display: grid;
+    grid-template-columns: 2.4rem 1fr 3.6rem;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.2rem 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .band-name { font-size: 0.72rem; color: var(--muted); text-align: right; }
+  .band-track {
+    position: relative;
+    height: 8px;
+    background: var(--track);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .band-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--muted); }
+  .band-row.low .band-fill { background: var(--accent); }
+  .band-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); opacity: 0.6; }
+  .band-val { font-size: 0.78rem; font-weight: 700; color: var(--ink); text-align: right; }
+  .band-row.low .band-val { color: var(--accent); }
+
   .hint.left { text-align: left; }
 
   .metric { margin-top: 0.4rem; }

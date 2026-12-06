@@ -19,6 +19,7 @@
  */
 
 import { estimateReverb, estimateSnr } from '../../lib/speech/estimators.ts';
+import { BandSnrMeter } from './band-snr.ts';
 
 /**
  * 解析する窓の長さ[秒]（実時間）。
@@ -106,6 +107,10 @@ export interface RoomState {
   rt60Events: number;
   /** 声と暗騒音の比[dB]。分けられなければ null */
   snrDb: number | null;
+  /** 帯域ごとの SNR を出す帯域の中心[Hz] */
+  bands: number[];
+  /** 帯域ごとの声と暗騒音の比[dB]。`bands` と同じ順。分けられない帯域は null */
+  bandSnrDb: (number | null)[];
   /** 解析した回数。画面が更新を知るため */
   analyses: number;
 }
@@ -117,6 +122,8 @@ export const EMPTY_ROOM_STATE: RoomState = {
   rt60Confident: false,
   rt60Events: 0,
   snrDb: null,
+  bands: [],
+  bandSnrDb: [],
   analyses: 0,
 };
 
@@ -131,6 +138,7 @@ export class RoomMeter {
   private total = 0;
   private sinceAnalysis = 0;
   private current: RoomState = EMPTY_ROOM_STATE;
+  private readonly bandSnr: BandSnrMeter;
 
   constructor(
     sampleRate: number,
@@ -140,10 +148,13 @@ export class RoomMeter {
     this.windowSamples = Math.round(windowSec * sampleRate);
     this.intervalSamples = Math.round(intervalSec * sampleRate);
     this.ring = new Float32Array(this.windowSamples);
+    this.bandSnr = new BandSnrMeter(sampleRate, windowSec);
+    this.current = { ...EMPTY_ROOM_STATE, bands: this.bandSnr.bands, bandSnrDb: this.bandSnr.bands.map(() => null) };
   }
 
   /** チャンクを足す。解析し直したら true */
   push(chunk: Float32Array): boolean {
+    this.bandSnr.push(chunk);
     for (let i = 0; i < chunk.length; i++) {
       this.ring[this.writePos] = chunk[i];
       this.writePos = (this.writePos + 1) % this.windowSamples;
@@ -182,6 +193,8 @@ export class RoomMeter {
       rt60Confident: reverb.confident,
       rt60Events: reverb.events,
       snrDb: snr.snrDb,
+      bands: this.bandSnr.bands,
+      bandSnrDb: this.bandSnr.compute(reverb.rt60Sec),
       analyses: this.current.analyses + 1,
     };
   }

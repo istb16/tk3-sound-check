@@ -1,5 +1,5 @@
 /**
- * ルームチェックの実測: 会場で鳴っている話し声から、残響時間と SNR をどれだけ当てられるか。
+ * ルームチェックの実測: 会場で鳴っている話し声から、残響時間と SNR（全体・帯域ごと）をどれだけ当てられるか。
  *
  *   node validation/room-live.ts            # 決めた窓で、調整用・確認用の両方を測って md を書く
  *   node validation/room-live.ts --sweep    # 調整用の話者だけで窓の長さを振る（md は書かない）
@@ -27,6 +27,10 @@ import { fftConvolve } from './lib/dsp.ts';
 import { makeRng } from './lib/rng.ts';
 import { ROOT, parseArgs } from './lib/paths.ts';
 import { ROOM_WINDOW_SEC, RoomMeter } from '../src/features/room/room.ts';
+import { BAND_SNR_CALL_DB, BAND_SNR_MAX_DB } from '../src/features/room/band-snr.ts';
+import { BiquadCascade, bandpassRbj, type Biquad } from '../src/lib/dsp/biquad.ts';
+import { separateActiveFrames, snrFrameSize } from '../src/lib/speech/estimators.ts';
+import { formatOctaveBand } from '../src/lib/dsp/octave.ts';
 
 const DIR = resolve(ROOT, 'fixtures', 'vctk');
 const OUT = resolve(ROOT, 'validation', 'room-live.md');
@@ -204,6 +208,108 @@ function signalsFor(speakers: string[], rt: number, drr: number, snr: number | n
   return speakers.map((s, i) => withNoise(reverberate(lecture(s, 100 + i), rt, drr, 50 + i), snr, 900 + i));
 }
 
+// --------------------------------------------------------------------------
+// 帯域ごとの SNR
+// --------------------------------------------------------------------------
+
+/** RBJ のローパス・ハイパス（暗騒音の色付け用） */
+function rbj(kind: 'lp' | 'hp', f0: number): Biquad {
+  const w = (2 * Math.PI * f0) / SR;
+  const alpha = Math.sin(w) / (2 * Math.SQRT1_2);
+  const c = Math.cos(w);
+  const a0 = 1 + alpha;
+  const b0 = kind === 'lp' ? (1 - c) / 2 : (1 + c) / 2;
+  const b1 = kind === 'lp' ? 1 - c : -(1 + c);
+  return { b0: b0 / a0, b1: b1 / a0, b2: b0 / a0, a1: (-2 * c) / a0, a2: (1 - alpha) / a0 };
+}
+
+interface NoiseKind { label: string; color: (x: Float32Array) => Float32Array; snr: number; }
+
+/**
+ * 暗騒音の種類。全体の SNR は同じでも、帯域ごとの SNR が違う。
+ * 空調・換気の低い唸りは低い帯域だけを覆い、全体の SNR は良く見える——帯域で言う理由。
+ */
+const NOISE_KINDS: NoiseKind[] = [
+  { label: 'ピンクノイズ（全帯域）', color: (x) => x, snr: 20 },
+  { label: '低い唸り（空調・換気、200Hz 以下）', color: (x) => new BiquadCascade([rbj('lp', 200), rbj('lp', 200), rbj('lp', 200)]).process(x), snr: 10 },
+  { label: '高いシャー音（ファン・機器、2kHz 以上）', color: (x) => new BiquadCascade([rbj('hp', 2000), rbj('hp', 2000)]).process(x), snr: 15 },
+];
+
+/** 帯域ごとの真値: 声だけ・暗騒音だけを同じフィルタに通し、声は有音フレームで平均 */
+function bandTruth(speech: Float32Array, noise: Float32Array, bands: number[]): number[] {
+  const fs = snrFrameSize(SR);
+  const frames: number[] = [];
+  for (let i = 0; i + fs <= speech.length; i += fs) {
+    let e = 0;
+    for (let j = i; j < i + fs; j++) e += speech[j] * speech[j];
+    frames.push(Math.sqrt(e / fs));
+  }
+  const active = separateActiveFrames(frames);
+  return bands.map((c) => {
+    const bp = bandpassRbj(c, Math.SQRT2, SR);
+    const s = new BiquadCascade([bp, bp]).process(speech);
+    const n = new BiquadCascade([bp, bp]).process(noise);
+    let sA = 0, nA = 0, sN = 0;
+    for (let k = 0; k < frames.length; k++) {
+      if (!active[k]) continue;
+      for (let j = k * fs; j < (k + 1) * fs; j++) sA += s[j] * s[j];
+      nA += fs;
+    }
+    for (const v of n) sN += v * v;
+    return 10 * Math.log10((sA / nA) / (sN / n.length));
+  });
+}
+
+function bandReport(lines: string[], speakers: readonly string[]): void {
+  lines.push('### 帯域ごとの SNR（RT60 1.0秒・DRR 0dB に色の付いた暗騒音を敷く）');
+  lines.push('');
+  lines.push('真値は、声だけ・暗騒音だけを同じ帯域フィルタに通した比（声は有音フレームで平均）。');
+  lines.push(`表示は ${BAND_SNR_MAX_DB}dB で頭打ちにするので、誤差も真値を ${BAND_SNR_MAX_DB}dB で頭打ちにして比べた。`);
+  lines.push(`「言えた」は真値が ${BAND_SNR_CALL_DB}dB 未満の帯域のうち、測定でも ${BAND_SNR_CALL_DB}dB 未満と出た割合。`);
+  lines.push(`「空振り」は真値が ${BAND_SNR_CALL_DB + 3}dB 以上の帯域で、${BAND_SNR_CALL_DB}dB 未満と出た件数（境界のすぐ上は数えない）。`);
+  lines.push('');
+  lines.push('| 暗騒音 | 帯域 | 真値（中央値） | \\|測定−真値\\|（中央値 / 最大） | 言えた | 空振り |');
+  lines.push('|---|---|---|---|---|---|');
+  for (const kind of NOISE_KINDS) {
+    const per = new Map<number, { truth: number[]; err: number[]; hit: number; should: number; fa: number; shouldNot: number }>();
+    speakers.forEach((spk, i) => {
+      const speech = reverberate(lecture(spk, 100 + i), 1.0, 0, 50 + i);
+      const raw = kind.color(pink(speech.length, 900 + i));
+      let pn = 0;
+      for (const v of raw) pn += v * v;
+      pn /= raw.length;
+      const g = Math.sqrt(activePower(speech) / pn / Math.pow(10, kind.snr / 10));
+      const noise = raw.map((v) => v * g);
+      const mixed = speech.map((v, k) => v + noise[k]);
+      const m = new RoomMeter(SR);
+      const reads: (number | null)[][] = [];
+      for (let k = 0; k + CHUNK <= mixed.length; k += CHUNK) {
+        if (m.push(mixed.subarray(k, k + CHUNK)) && m.state.windowRemainingSec === 0) reads.push(m.state.bandSnrDb);
+      }
+      const bands = m.state.bands;
+      const truth = bandTruth(speech, noise, bands);
+      bands.forEach((c, b) => {
+        if (!per.has(c)) per.set(c, { truth: [], err: [], hit: 0, should: 0, fa: 0, shouldNot: 0 });
+        const o = per.get(c)!;
+        o.truth.push(truth[b]);
+        for (const r of reads) {
+          const v = r[b];
+          if (v === null) continue;
+          // 表示は上限で頭打ちにするので、誤差も真値を上限で頭打ちにして比べる
+          o.err.push(Math.abs(v - Math.min(truth[b], BAND_SNR_MAX_DB)));
+          if (truth[b] < BAND_SNR_CALL_DB) { o.should++; if (v < BAND_SNR_CALL_DB) o.hit++; }
+          else if (truth[b] >= BAND_SNR_CALL_DB + 3) { o.shouldNot++; if (v < BAND_SNR_CALL_DB) o.fa++; }
+        }
+      });
+    });
+    for (const [c, o] of per) {
+      const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
+      lines.push(`| ${kind.label} | ${formatOctaveBand(c)} | ${f(med(o.truth), 1)} dB | ${f(o.err.length ? med(o.err) : null, 1)} / ${f(o.err.length ? Math.max(...o.err) : null, 1)} dB | ${o.should ? `${o.hit}/${o.should}` : '—'} | ${o.shouldNot ? `${o.fa}/${o.shouldNot}` : '—'} |`);
+    }
+  }
+  lines.push('');
+}
+
 function sweep(): void {
   const windows = [20, 30, 45, 60];
   console.log('調整用の話者で窓を振る（暗騒音なし）。各セル: 測れた割合 / 確定の割合 / 確定値のMAE[秒] / 確定値の最悪[秒]');
@@ -256,6 +362,7 @@ function report(): void {
       lines.push(`| ${snr} dB | ${pct(vals.length / all)} | ${f(sorted[sorted.length >> 1] ?? null, 1)} dB | ${f(err.length ? err.reduce((a, b) => a + b, 0) / err.length : null, 1)} dB | ${f(err.length ? Math.max(...err) : null, 1)} dB |`);
     }
     lines.push('');
+    bandReport(lines, speakers);
   }
   writeFileSync(OUT, lines.join('\n'));
   console.log(`書き出し: ${OUT}`);
