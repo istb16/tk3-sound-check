@@ -4,6 +4,7 @@ import {
   FLOOR_DB, FRAME_MS, ACTIVE_WINDOW_SEC, ACTIVE_MAX_SPAN_SEC, CLIP_WINDOW_SEC,
   NEAR_CLIP_WARN_SEC, SHAPE_DISTANCE_DB, COARSE_BAND_DB,
   segmentSpreadDb, TREND_POINTS, trendBaseline, trendComparable, type MeterState,
+  p56ThresholdDb,
 } from './level.ts';
 import { addImpulses, pinkNoise, silence, sine, swayingTalk } from '../../test-support/signals.ts';
 import { atRms, loadCorpusFile } from '../../test-support/corpus.ts';
@@ -895,5 +896,28 @@ describe('VolumeMeter — 推移の「30〜60秒前」', () => {
   it('0 の線は 30秒以上前の点だけで決まる', () => {
     const pts: (number | null)[] = [...Array(30).fill(-20), ...Array(30).fill(-10)];
     expect(trendBaseline(pts)).toBe(-20);
+  });
+});
+
+describe('p56ThresholdDb（P.56 方式の下限。検証用、#28 で採らなかった）', () => {
+  it('暗騒音だけで分布が狭ければ解が無く、何も有音と数えない', () => {
+    const noise = Array.from({ length: 200 }, (_, i) => -60 + ((i * 37) % 7) - 3);
+    expect(p56ThresholdDb(noise, 8)).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it('声と間が混ざれば、下限は声の山より下・暗騒音より上に来る', () => {
+    const talk = Array.from({ length: 120 }, (_, i) => -20 - (i % 10));
+    const pause = Array.from({ length: 80 }, () => -60);
+    const c = p56ThresholdDb([...talk, ...pause], 8)!;
+    expect(c).toBeLessThan(-20);
+    expect(c).toBeGreaterThan(-60);
+  });
+
+  it('全体が下がれば下限も同じだけ下がる（基準に縛られない）', () => {
+    const talk = Array.from({ length: 120 }, (_, i) => -20 - (i % 10));
+    const a = p56ThresholdDb(talk, 4)!;
+    const b = p56ThresholdDb(talk.map((d) => d - 3), 4)!;
+    expect(Number.isFinite(a)).toBe(true);
+    expect(b - a).toBeCloseTo(-3, 3);
   });
 });

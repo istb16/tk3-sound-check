@@ -324,6 +324,42 @@ export function gateThresholdDb(
 }
 
 /**
+ * ITU-T P.56 方式 B の考え方で引く有音の下限[dBFS]（#28 の候補2）。
+ *
+ * P.56 は「閾値 c 以上の部分の平均レベル（有効レベル）が c より `marginDb` 上になる」c を
+ * 自己無矛盾に決める。p95 からの固定の幅と違い、**下限が声の大きさそのものに付いて動く**ので、
+ * 下げた後の声が下限の下に落ち続けることが無い。
+ *
+ * P.56 は標本の包絡線（30ms の平滑と 200ms の hangover）で数えるが、ここでは 100ms の
+ * フレームのレベルで数え、hangover は付けない。hangover を付けると声の後ろの間を有音に
+ * 数え、喋りの密度で数字が動く（この道具が直したい病気）からである。そのため余裕
+ * （P.56 の 15.9dB）はフレームの尺度で決め直す（`validation/volume-speech.ts`）。
+ *
+ * 解が無い（暗騒音だけで分布が狭く、どこで切っても差が `marginDb` に届かない）ときは
+ * +∞ を返す——何も有音と数えない。基準を床にしなくても、間が長引いたときに暗騒音を
+ * 有音と数えずに済む。
+ */
+export function p56ThresholdDb(historyDb: readonly number[], marginDb: number): number | null {
+  const lv = historyDb.filter((d) => d > FLOOR_DB).sort((a, b) => b - a);
+  if (lv.length === 0) return null;
+  let sum = 0;
+  let prevC = lv[0];
+  let prevD = 0;
+  for (let k = 0; k < lv.length; k++) {
+    sum += 10 ** (lv[k] / 10);
+    const d = 10 * Math.log10(sum / (k + 1)) - lv[k];
+    if (d >= marginDb) {
+      // 差は c を下げるほど増える。直前の c との間を線形に補間する
+      const f = d === prevD ? 0 : (marginDb - prevD) / (d - prevD);
+      return prevC + (lv[k] - prevC) * f;
+    }
+    prevC = lv[k];
+    prevD = d;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
+/**
  * 短いほうの区間が `frames` のときに要求する段差量[dB]。
  *
  * 平均の標準誤差が 1/√n で縮むことに合わせて `√(基準長/実長)` を掛ける。
@@ -947,6 +983,8 @@ export class VolumeMeter {
   /** 検証スクリプトが倍率を振るための差し替え口。製品は既定値しか使わない */
   private readonly uncertaintyK: number;
   private readonly stepZ: number;
+  /** 有音の下限の引き方（検証用の差し替え口）。null なら p95 からの固定幅 */
+  private readonly p56MarginDb: number | null;
 
   /** 画面から渡された基準。解析器はこれを写しで持つだけで、寿命を持たない */
   private reference: Reference | null = null;
@@ -978,10 +1016,11 @@ export class VolumeMeter {
 
   constructor(
     sampleRate: number,
-    tuning: { uncertaintyK?: number; stepZ?: number } = {},
+    tuning: { uncertaintyK?: number; stepZ?: number; p56MarginDb?: number | null } = {},
   ) {
     this.uncertaintyK = tuning.uncertaintyK ?? UNCERTAINTY_K;
     this.stepZ = tuning.stepZ ?? STEP_Z;
+    this.p56MarginDb = tuning.p56MarginDb ?? null;
     this.filter = new AWeightingFilter(sampleRate);
     this.framer = new FrameSplitter((sampleRate * FRAME_MS) / 1000);
     this.gateHistory = new RingWindow((GATE_HISTORY_SEC * 1000) / FRAME_MS);
@@ -1124,6 +1163,10 @@ export class VolumeMeter {
    */
   private isActive(levelDb: number): boolean {
     if (levelDb <= FLOOR_DB) return false;
+    if (this.p56MarginDb !== null) {
+      const c = p56ThresholdDb(this.gateHistory.values, this.p56MarginDb);
+      return c === null || levelDb >= c;
+    }
     const threshold = gateThresholdDb(
       this.gateHistory.values, ACTIVE_RANGE_DB, this.reference?.db ?? null,
     );
