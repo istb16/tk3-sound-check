@@ -102,6 +102,26 @@ export type VolumeText = MonitorText & {
    * 動かす操作では主役の数字が実際の変化を小さく見せる。
    */
   bandMismatch: (signedDb: string) => string;
+  /**
+   * 差が誤差幅の中にあるときに、数字の代わりに主役の位置に出す語。
+   *
+   * 話し声は文ごとに大きさが揺れるので、声10秒ぶんの平均はフェーダーに触れて
+   * いなくても ±1〜2.5dB 動く。その範囲の数字を出すと「変わっていないのに
+   * 変わった」と読まれる。
+   */
+  noChangeTitle: string;
+  /** 「変化なし」の下に添える、見分けられない幅。引数は表示用に整形した幅 */
+  withinUncertainty: (band: string) => string;
+  /** 数字を出しているときに添える誤差幅 */
+  uncertaintyNote: (band: string) => string;
+  /**
+   * 誤差幅が広い（話し声で測っている）ときの案内。
+   *
+   * **一定の音を流すのは必須ではない。** 話し声のままでも 2〜3dB の操作は読める。
+   * 0.1dB 単位で合わせたいときの選択肢として添えるだけで、モードの切り替えも無い。
+   * この道具は自分で音を出さない（ハウリングの理由）ので、流すのは卓や別の端末から。
+   */
+  steadySoundHint: string;
   /** 入力段が限界に近い。割れてはいないが差が縮む */
   nearClipWarning: (sec: number) => string;
   /** 端末側のAGCを切れなかった。レベル比較そのものが成立しない */
@@ -181,6 +201,13 @@ export const T: Record<Lang, VolumeText> = {
     settlingNote:      (sec) =>
       `レベルが変わりました。声があと ${sec} 秒ぶんで確定します（この数値はまだ動きます）`,
     bandMismatch:      (db) => `広帯域では ${db} dB。帯域ごとに変化量が違うため、この数値だけでは読めません。`,
+    noChangeTitle:     '変化なし',
+    withinUncertainty: (band) => `±${band} dB より小さい変化は、声の揺れと見分けられません`,
+    uncertaintyNote:   (band) => `誤差 ±${band} dB`,
+    steadySoundHint:
+      '話し声は文ごとに大きさが揺れるため、2〜3dB より細かい変化は読めません。' +
+      '細かく合わせたいときは、ピンクノイズなど一定の音を卓から流して基準を取ると 0.1dB 単位で読めます' +
+      '（流さなくても使えます）。',
     nearClipWarning:   (sec) =>
       `入力が限界に近い状態が直近10秒のうち ${sec.toFixed(1)} 秒ありました。` +
       '端末のマイクが飽和すると、変化量が実際より小さく出ます。',
@@ -242,6 +269,13 @@ export const T: Record<Lang, VolumeText> = {
       `The level changed. ${sec} more seconds of speech until this settles ` +
       '(the number is still moving)',
     bandMismatch:      (db) => `Broadband it is ${db} dB. The change is not the same across the spectrum, so this number alone does not tell you.`,
+    noChangeTitle:     'No change',
+    withinUncertainty: (band) => `Changes smaller than ±${band} dB cannot be told apart from the natural swing of the voice`,
+    uncertaintyNote:   (band) => `±${band} dB`,
+    steadySoundHint:
+      'Speech gets louder and quieter from sentence to sentence, so changes finer than 2–3 dB cannot be read. ' +
+      'To set levels finely, play a steady sound such as pink noise from the desk and take the reference on it; ' +
+      'it then reads to 0.1 dB (you do not have to).',
     nearClipWarning:   (sec) =>
       `The input was near its limit for ${sec.toFixed(1)} s of the last 10 s. ` +
       'If the phone microphone saturates, the change reads smaller than it really is.',

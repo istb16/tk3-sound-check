@@ -12,7 +12,8 @@
     "fetch-mos-model": "node validation/fetch-mos-model.ts",
     "generate": "node validation/generate.ts",
     "validate": "node validation/validate.ts",
-    "volume-gate": "node validation/volume-gate.ts"
+    "volume-gate": "node validation/volume-gate.ts",
+    "volume-speech": "node validation/volume-speech.ts"
   },
   "devDependencies": {
     "@vitest/browser": "^5.1.2",

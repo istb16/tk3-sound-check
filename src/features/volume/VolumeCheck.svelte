@@ -18,7 +18,7 @@
   import { formatSigned } from '../../lib/format.ts';
   import {
     VolumeMeter, barRatio, FLOOR_DB, ACTIVE_WINDOW_SEC,
-    BAND_MISMATCH_DB, NEAR_CLIP_WARN_SEC,
+    BAND_MISMATCH_DB, NEAR_CLIP_WARN_SEC, COARSE_BAND_DB,
     type BlockedBy, type HeldReading, type MeterState, type Reference,
   } from './level.ts';
   import {
@@ -41,6 +41,8 @@
   /** いま出してよい差。出せないときは null */
   let diffDb  = $state<number | null>(null);
   let diffZDb = $state<number | null>(null);
+  /** 差の誤差幅[dB]。話し声なら ±2dB 前後、一定の音なら ±0.1dB 未満 */
+  let diffUncertaintyDb = $state<number | null>(null);
   /** 数値を出せない理由。文面を選ぶためだけに使う */
   let blockedBy = $state<BlockedBy | null>(null);
   /** 声が足りない間ずっと出し続ける、最後に十分な声で測れた差 */
@@ -133,7 +135,7 @@
       clipSeconds = nearClipSeconds = 0;
       speechNeededSec = ACTIVE_WINDOW_SEC;
       settlingSec = 0;
-      diffDb = diffZDb = null;
+      diffDb = diffZDb = diffUncertaintyDb = null;
       blockedBy = null;
       held = null;
       // 測定中だった基準は解析器ごと消える。取り直してもらうしかない——
@@ -205,6 +207,26 @@
   /** 画面の主役に出す差。保持中は保持した値を出す */
   const shownDiffDb = $derived(diffDb ?? held?.diffDb ?? null);
 
+  /** 主役に出している差の誤差幅。保持中は保持した時点のもの */
+  const shownBandDb = $derived(diffUncertaintyDb ?? held?.uncertaintyDb ?? null);
+
+  /**
+   * 差が誤差幅の中にある。**数字ではなく「変化なし」と出す。**
+   *
+   * 話し声は、フェーダーに触れていなくても文ごとに大きさが揺れ、声10秒ぶんの平均が
+   * ±1〜2.5dB 動く。それを `+1.3 dB` と出していたので「変わっていないのに変わったと
+   * 出る」と読まれていた。幅の中の数字は、素材の揺れと見分けがつかないので出さない。
+   */
+  const withinBand = $derived(
+    shownDiffDb !== null && shownBandDb !== null
+      // 揺れがほぼ 0 の音（純音・ピンクノイズ）では幅もほぼ 0 になる。表示の刻み(0.1dB)で
+      // ±0.0 に丸まる差まで「変わった」と言わないよう、刻みの半分を下限にする
+      && Math.abs(shownDiffDb) <= Math.max(shownBandDb, 0.05),
+  );
+
+  /** 誤差幅が広い（話し声）。一定の音を流せば細かく読めることを添える */
+  const coarse = $derived(shownBandDb !== null && shownBandDb >= COARSE_BAND_DB);
+
   /** 同じ瞬間の重み付け無しの差。主役とは別物なので、食い違うときだけ出す */
   const bandMismatch = $derived(
     diffDb !== null && diffZDb !== null && Math.abs(diffZDb - diffDb) >= BAND_MISMATCH_DB,
@@ -233,6 +255,7 @@
 
     diffDb    = s.diffDb;
     diffZDb   = s.diffZDb;
+    diffUncertaintyDb = s.diffUncertaintyDb;
     blockedBy = s.blockedBy;
     held      = s.held;
 
@@ -313,7 +336,7 @@
     restoredCapturedAt = null;
     meter?.clearReference();
     capturingRef = false;
-    diffDb = diffZDb = null;
+    diffDb = diffZDb = diffUncertaintyDb = null;
     held = null;
     clearStoredReference();
   }
@@ -333,6 +356,17 @@
   onDestroy(() => { leavingScreen = true; session.dispose(); });
 
   const fmt = (db: number): string => (db <= FLOOR_DB ? '--' : db.toFixed(1));
+
+  /**
+   * 誤差幅が `COARSE_BAND_DB` 以上のときは 0.5dB 刻みで出す。±2dB の誤差がある値を
+   * 0.1dB 刻みで出すと、末尾の桁が動くたびに「変わった」と読まれる。
+   */
+  const fmtDiff = (db: number, band: number): string =>
+    formatSigned(band >= COARSE_BAND_DB ? Math.round(db * 2) / 2 : db);
+
+  /** 誤差幅の表示。広いときは 0.5dB 単位に切り上げる（狭く見せる側に丸めない） */
+  const fmtBand = (band: number): string =>
+    band >= COARSE_BAND_DB ? (Math.ceil(band * 2) / 2).toFixed(1) : Math.max(0.1, band).toFixed(1);
 </script>
 
 {#if state === 'stalled'}
@@ -396,17 +430,24 @@
         <!-- 基準は遡らないので、窓が満たされるのを待たずに押せる -->
         <p class="state-title">{t.setReferenceTitle}</p>
         <p class="hint">{t.noReference}</p>
-      {:else if shownDiffDb !== null}
+      {:else if shownDiffDb !== null && shownBandDb !== null}
         <!-- 収束中と保持中は上下の色を付けない。動いている途中の値・古い値を
-             「上がった」と断言する見た目にすると、注意書きより先に色のほうが読まれる -->
-        <p
-          class="big"
-          class:settling={tentative}
-          class:up={!tentative && shownDiffDb > 0.05}
-          class:down={!tentative && shownDiffDb < -0.05}
-        >
-          {formatSigned(shownDiffDb)}<span class="unit">dB</span>
-        </p>
+             「上がった」と断言する見た目にすると、注意書きより先に色のほうが読まれる。
+             誤差幅の中も同じ——揺れと見分けがつかないものを上がった・下がったと言わない -->
+        {#if withinBand}
+          <p class="big big-word" class:settling={tentative}>{t.noChangeTitle}</p>
+          <p class="band-width">{t.withinUncertainty(fmtBand(shownBandDb))}</p>
+        {:else}
+          <p
+            class="big"
+            class:settling={tentative}
+            class:up={!tentative && shownDiffDb > 0}
+            class:down={!tentative && shownDiffDb < 0}
+          >
+            {fmtDiff(shownDiffDb, shownBandDb)}<span class="unit">dB</span>
+          </p>
+          <p class="band-width">{t.uncertaintyNote(fmtBand(shownBandDb))}</p>
+        {/if}
         {#if held !== null}
           <!-- 保持中。**いつ測った値かを必ず添える**——フェーダーを動かした直後に
                喋りが途切れていると、動かす前の値がここに残る -->
@@ -465,6 +506,10 @@
       <p class="device">
         {t.deviceLabel}: {deviceLabel || t.deviceUnknown}
       </p>
+      <!-- 話し声のままでも使える。一定の音は「細かく合わせたいとき」の選択肢として添えるだけ -->
+      {#if coarse}
+        <p class="relative-note">{t.steadySoundHint}</p>
+      {/if}
       <p class="relative-note">{t.relativeNote}</p>
     </div>
 
@@ -513,6 +558,16 @@
   .big.down { color: var(--accent); }
   /* 収束中・保持中。数字は残すが、確定した値と同じ顔はさせない */
   .big.settling { color: var(--muted); }
+
+  /* 「変化なし」。数字と同じ位置・同じ重さで出す（主役の位置を空けない） */
+  .big-word { font-size: 2.4rem; letter-spacing: 0; }
+
+  .band-width {
+    margin-top: 0.4rem;
+    font-size: 0.75rem;
+    color: var(--body);
+    font-variant-numeric: tabular-nums;
+  }
 
   /* 残り秒数。基準を取る前・声が足りないときの主役はこれになる */
   .big-count { font-size: 2.6rem; }

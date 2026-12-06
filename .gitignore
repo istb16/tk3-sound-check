@@ -35,6 +35,7 @@ skills-lock.json
 /fixtures/models/
 /fixtures/_download/
 /fixtures/real/
+/fixtures/vctk/
 
 # テスト失敗時の添付・スクリーンショット（実行ごとに変わる生成物）
 /.vitest-attachments/
