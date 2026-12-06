@@ -103,7 +103,7 @@ describe('ボリュームチェック — 測定中', () => {
     await startApp();
 
     await expect.element(page.getByText('測定中')).toBeVisible();
-    await expect.element(page.getByText(/USB Audio CODEC/)).toBeVisible();
+    await expect.element(page.getByText(/USB Audio CODEC/)).toBeInTheDocument();
   });
 
   it('基準を取るまで dB を出さない', async () => {
@@ -115,7 +115,7 @@ describe('ボリュームチェック — 測定中', () => {
     // 振幅0.5の正弦波 → 実効値 -9.03dBFS。窓は埋まるが、基準がまだ無い
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
     await expect.element(page.getByText('基準を取ってください')).toBeVisible();
-    await expect.element(page.getByText(/「基準を計測する」を押すと/)).toBeVisible();
+    await expect.element(page.getByText(/「基準を計測する」を押すと/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('-9.0');
     expect(peakText()).toBe('--');
   });
@@ -149,7 +149,7 @@ describe('ボリュームチェック — 測定中', () => {
   it('相対値であることを測定中も断る', async () => {
     mockMonitorOk();
     await startApp();
-    await expect.element(page.getByText(/dB\(A\) ではありません/)).toBeVisible();
+    await expect.element(page.getByText(/dB\(A\) ではありません/)).toBeInTheDocument();
   });
 });
 
@@ -609,7 +609,7 @@ describe('ボリュームチェック — 言語', () => {
 
     await expect.element(page.getByText('Measuring')).toBeVisible();
     await expect.element(page.getByRole('button', { name: 'Measure reference' })).toBeVisible();
-    await expect.element(page.getByText(/not calibrated/)).toBeVisible();
+    await expect.element(page.getByText(/not calibrated/)).toBeInTheDocument();
   });
 });
 describe('ボリュームチェック — 計測が止まったとき', () => {
@@ -699,7 +699,7 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
 
     await expect.element(page.getByText(/基準を破棄しました/)).toBeVisible();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
-    await expect.element(page.getByText(/「基準を計測する」を押すと/)).toBeVisible();
+    await expect.element(page.getByText(/「基準を計測する」を押すと/)).toBeInTheDocument();
   });
 
   it('再開したときに同じマイクか確かめられなければ基準を捨てる', async () => {
@@ -717,7 +717,7 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
     // 「別のマイクが開いた」とは言わない。確かめていないことを断定しない
     expect(document.body.textContent).not.toContain('別のマイクが開いたため');
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
-    await expect.element(page.getByText(/「基準を計測する」を押すと/)).toBeVisible();
+    await expect.element(page.getByText(/「基準を計測する」を押すと/)).toBeInTheDocument();
   });
 
   it('同じマイクが戻ってきたことを確かめられれば基準は残る', async () => {
@@ -811,7 +811,7 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
     await page.getByRole('button', { name: '停止' }).click();
     await page.getByRole('button', { name: '測定を開始' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
-    await expect.element(page.getByText(/「基準を計測する」を押すと/)).toBeVisible();
+    await expect.element(page.getByText(/「基準を計測する」を押すと/)).toBeInTheDocument();
   });
 });
 
@@ -833,7 +833,7 @@ describe('ボリュームチェック — 話し声の揺れ', () => {
     // 「レベルが変わりました」（収束中）も出さない
     expect(document.body.textContent).not.toContain('レベルが変わりました');
     // 細かく合わせたいときの選択肢として、一定の音の案内を添える（必須ではない）
-    await expect.element(page.getByText(/流さなくても使えます/)).toBeVisible();
+    await expect.element(page.getByText(/流さなくても使えます/)).toBeInTheDocument();
   });
 
   it('揺れる声でも大きく動かせば、0.5dB 刻みの数字と誤差幅を出す', async () => {
@@ -966,5 +966,44 @@ describe('ボリュームチェック — 声の大きさの推移（基準な�
     feed!(sine(1000, 15, 0.5, SR));
     await expect.element(page.getByText(/30〜60秒前より \+6\.0 dB/)).toBeVisible();
     expect(document.body.textContent).not.toMatch(/-1[0-9]\.\d/);
+  });
+});
+
+describe('ボリュームチェック — スマホで最初の画面に主要な表示とボタン（#29）', () => {
+  // 実機のスマホはブラウザのバーが上下に入るので、375×667 のうち見えるのは 550px 前後
+  const VISIBLE = 550;
+  afterEach(async () => { await page.viewport(1280, 800); });
+
+  it('開いた直後: 主役の表示と「基準を計測する」「停止」が 550px 以内', async () => {
+    await page.viewport(375, 667);
+    mockMonitorOk();
+    await startApp();
+    const bottom = (el: Element | null) => el!.getBoundingClientRect().bottom;
+    await expect.element(page.getByRole('button', { name: '基準を計測する' })).toBeVisible();
+    expect(bottom(document.querySelector('.state-title'))).toBeLessThanOrEqual(VISIBLE);
+    expect(bottom(page.getByRole('button', { name: '基準を計測する' }).element())).toBeLessThanOrEqual(VISIBLE);
+    expect(bottom(page.getByRole('button', { name: '停止' }).element())).toBeLessThanOrEqual(VISIBLE);
+  });
+
+  it('基準を取った後: 差の数字と「この場所を測る」が 550px 以内', async () => {
+    await page.viewport(375, 667);
+    mockMonitorOk();
+    await startApp();
+    await page.getByRole('button', { name: '基準を計測する' }).click();
+    feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
+    await expect.poll(bigText).toMatch(/変化なし/);
+    const bottom = (el: Element | null) => el!.getBoundingClientRect().bottom;
+    expect(bottom(document.querySelector('.big'))).toBeLessThanOrEqual(VISIBLE);
+    expect(bottom(page.getByRole('button', { name: 'この場所を測る' }).element())).toBeLessThanOrEqual(VISIBLE);
+  });
+
+  it('注記は消さずに「この数字について」に畳んである', async () => {
+    mockMonitorOk();
+    await startApp();
+    const about = document.querySelector('details.about') as HTMLDetailsElement;
+    expect(about).not.toBeNull();
+    expect(about.open).toBe(false);
+    expect(about.textContent).toContain('dB(A) ではありません');
+    expect(about.textContent).toContain('使用中のマイク');
   });
 });

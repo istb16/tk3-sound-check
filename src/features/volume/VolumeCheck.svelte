@@ -550,7 +550,6 @@
       {:else if reference === null}
         <!-- 基準は遡らないので、窓が満たされるのを待たずに押せる -->
         <p class="state-title">{t.setReferenceTitle}</p>
-        <p class="hint">{t.noReference}</p>
       {:else if shownDiffDb !== null && shownBandDb !== null}
         <!-- 収束中と保持中は上下の色を付けない。動いている途中の値・古い値を
              「上がった」と断言する見た目にすると、注意書きより先に色のほうが読まれる。
@@ -578,8 +577,6 @@
           {/if}
         {:else if settling}
           <p class="settling-note" role="status">{t.settlingNote(Math.ceil(settlingSec))}</p>
-        {:else}
-          <p class="leq-note">{t.leqNote}</p>
         {/if}
         <!-- 帯域ごとに変化量が違うときだけ、重み付け無しの差を並べる。
              一致しているときに2つ目の数字を出すと、どちらを読むのかが問題になる -->
@@ -598,6 +595,37 @@
         <!-- 中断から戻ったときの文面は流用しない。話者が黙っただけの場面に
              「保持しています」と出すと、起きていない事故を探させることになる -->
         <p class="hint">{t.referenceSet}</p>
+      {/if}
+
+      <!-- 主要なボタンは主役の数字のすぐ下に置く。スマホで最初の画面に入れるため（#29）。
+           以前は注記の下（画面の一番下、375×667 で 805px）にあり、スクロールしないと押せなかった -->
+      {#if reference === null}
+        <div class="actions primary-actions">
+          <!-- 基準は押した時点から先の声10秒ぶんで測るので、窓が満たされるのを待つ
+               必要が無い。測っている最中の押し直しだけ塞ぐ（残り秒数が巻き戻るだけ） -->
+          <button class="btn-primary" onclick={setReference} disabled={capturingRef}>
+            {t.setReferenceBtn}
+          </button>
+          <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
+        </div>
+      {:else}
+        <!-- 基準を取った後に次に押すのは「この場所を測る」。主役の数字のすぐ下に置く -->
+        {#if capturingPlace}
+          <p class="place-capturing" role="status">{t.placeCapturing(placeRemainingSec.toFixed(0))}</p>
+        {/if}
+        <div class="actions place-actions">
+          {#if capturingPlace}
+            <button class="btn-quiet" onclick={cancelPlace}>{t.cancelPlaceBtn}</button>
+          {:else}
+            <button class="btn-primary" onclick={measurePlace} disabled={!canMeasurePlace}>
+              {t.recordPlaceBtn}
+            </button>
+          {/if}
+        </div>
+        <div class="actions primary-actions secondary">
+          <button class="btn-quiet" onclick={clearReference}>{t.clearReferenceBtn}</button>
+          <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
+        </div>
       {/if}
 
       <div class="meter" aria-hidden="true">
@@ -624,28 +652,8 @@
         <p class="warn-note" role="status">{t.nearClipWarning(nearClipSeconds)}</p>
       {/if}
 
-      <!-- 声の大きさの推移。基準を取る前から読める（#16） -->
-      <section class="trend" aria-labelledby="trend-label">
-        <p class="places-label" id="trend-label">{t.trendLabel}</p>
-        <svg class="trend-chart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          {#if trendBase !== null}
-            <rect x="0" width="100" y={trendY(trend.bandDb)} height={Math.max(0.5, trendY(-trend.bandDb) - trendY(trend.bandDb))} class="trend-band" />
-          {/if}
-          <line x1="0" x2="100" y1="50" y2="50" class="trend-zero" />
-          {#if trendPath}<path d={trendPath} class="trend-line" />{/if}
-        </svg>
-        <div class="trend-axis" aria-hidden="true"><span>{t.trendAgo}</span><span>{t.trendNow}</span></div>
-        {#if comparable && trendLast !== null}
-          <p class="trend-read" role="status">
-            {Math.abs(trendLast) > trend.bandDb ? t.trendChanged(formatSigned(Math.round(trendLast * 2) / 2)) : t.trendSteady}
-          </p>
-        {:else}
-          <p class="relative-note">{t.trendWaiting}</p>
-        {/if}
-        <p class="relative-note">{t.trendNote}</p>
-      </section>
-
-      {#if reference !== null}
+      {#if reference !== null && (places.length > 0 || placeIssue !== '')}
+        <!-- 場所ごとの記録。記録が無いうちは欄を出さない（使い方は「この数字について」に） -->
         <!-- 場所ごとの記録。基準の場所を 0dB として、席を移りながら並べる -->
         <section class="places" aria-labelledby="places-label">
           <p class="places-label" id="places-label">{t.placesLabel}</p>
@@ -674,47 +682,55 @@
                   : t.placesSpreadWithin(fmtBand(spread.bandDb))}
               </p>
             {/if}
-          {:else}
-            <p class="relative-note">{t.placesHint}</p>
           {/if}
           {#if placeIssue !== ''}
             <p class="place-issue" role="status">
               {placeIssue === 'unsettled' ? t.placeUnsettled : t.placeDifferentSound}
             </p>
           {/if}
-          {#if capturingPlace}
-            <p class="place-capturing" role="status">{t.placeCapturing(placeRemainingSec.toFixed(0))}</p>
-            <button class="btn-quiet place-record" onclick={cancelPlace}>{t.cancelPlaceBtn}</button>
-          {:else}
-            <button class="btn-quiet place-record" onclick={measurePlace} disabled={!canMeasurePlace}>
-              {t.recordPlaceBtn}
-            </button>
-          {/if}
         </section>
       {/if}
 
-      <p class="device">
-        {t.deviceLabel}: {deviceLabel || t.deviceUnknown}
-      </p>
-      <!-- 話し声のままでも使える。一定の音は「細かく合わせたいとき」の選択肢として添えるだけ -->
-      {#if coarse}
-        <p class="relative-note">{t.steadySoundHint}</p>
-      {/if}
-      <p class="relative-note">{t.relativeNote}</p>
+      <!-- 声の大きさの推移。基準を取る前から読める（#16） -->
+      <section class="trend" aria-labelledby="trend-label">
+        <p class="places-label" id="trend-label">{t.trendLabel}</p>
+        <svg class="trend-chart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {#if trendBase !== null}
+            <rect x="0" width="100" y={trendY(trend.bandDb)} height={Math.max(0.5, trendY(-trend.bandDb) - trendY(trend.bandDb))} class="trend-band" />
+          {/if}
+          <line x1="0" x2="100" y1="50" y2="50" class="trend-zero" />
+          {#if trendPath}<path d={trendPath} class="trend-line" />{/if}
+        </svg>
+        <div class="trend-axis" aria-hidden="true"><span>{t.trendAgo}</span><span>{t.trendNow}</span></div>
+        {#if comparable && trendLast !== null}
+          <p class="trend-read" role="status">
+            {Math.abs(trendLast) > trend.bandDb ? t.trendChanged(formatSigned(Math.round(trendLast * 2) / 2)) : t.trendSteady}
+          </p>
+        {:else}
+          <p class="relative-note">{t.trendWaiting}</p>
+        {/if}
+      </section>
+
+
+      <!-- 注記はここにまとめて畳む。数字の直下に毎回出すと、主要な表示とボタンが
+           最初の画面から押し出される（#29）。消さずに移すだけ——相対値であることなどの約束を担う -->
+      <details class="about">
+        <summary>{t.aboutLabel}</summary>
+        <p class="relative-note">{t.relativeNote}</p>
+        {#if reference === null}<p class="relative-note">{t.noReference}</p>{/if}
+        <p class="relative-note">{t.leqNote}</p>
+        <!-- 話し声のままでも使える。一定の音は「細かく合わせたいとき」の選択肢として添えるだけ -->
+        {#if coarse}
+          <p class="relative-note">{t.steadySoundHint}</p>
+        {/if}
+        <p class="relative-note">{t.trendNote}</p>
+        {#if reference !== null}<p class="relative-note">{t.placesHint}</p>{/if}
+        <p class="device">
+          {t.deviceLabel}: {deviceLabel || t.deviceUnknown}
+        </p>
+      </details>
     </div>
 
-    <div class="actions">
-      {#if reference === null}
-        <!-- 基準は押した時点から先の声10秒ぶんで測るので、窓が満たされるのを待つ
-             必要が無い。測っている最中の押し直しだけ塞ぐ（残り秒数が巻き戻るだけ） -->
-        <button class="btn-primary" onclick={setReference} disabled={capturingRef}>
-          {t.setReferenceBtn}
-        </button>
-      {:else}
-        <button class="btn-quiet" onclick={clearReference}>{t.clearReferenceBtn}</button>
-      {/if}
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
-    </div>
   </div>
 {/if}
 
@@ -778,13 +794,7 @@
     color: var(--muted);
   }
 
-  .leq-note {
-    margin-top: 0.7rem;
-    font-size: 0.68rem;
-    color: var(--muted);
-  }
-
-  /* 収束中・保持中の断り。leq-note と同じ位置に出るが、読み飛ばされては困る */
+  /* 収束中・保持中の断り。数字のすぐ下に出す。読み飛ばされては困る */
   .settling-note {
     margin-top: 0.7rem;
     font-size: 0.72rem;
@@ -893,7 +903,6 @@
   }
 
   .places-spread { margin-top: 0.5rem; font-size: 0.82rem; font-weight: 700; color: var(--ink); }
-  .place-record { margin-top: 0.7rem; }
   .place-capturing { margin-top: 0.6rem; font-size: 0.82rem; font-weight: 700; color: var(--accent, var(--ink)); }
   .place-issue { margin-top: 0.6rem; font-size: 0.78rem; color: var(--warn, var(--ink)); }
 
@@ -910,5 +919,34 @@
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
+  }
+
+  /* 主役の数字のすぐ下の操作。横に並べて高さを取らない（停止は控えめに） */
+  .primary-actions {
+    margin-top: 0.9rem;
+    flex-direction: row;
+  }
+  /* .btn-primary は上に余白を持つ（単独で置く前提）。並べるときは揃える */
+  .primary-actions > *, .place-actions > * { margin-top: 0; }
+  .primary-actions > :first-child { flex: 2; }
+  .primary-actions .stop { flex: 1; }
+  .place-actions { margin-top: 0.9rem; }
+  .primary-actions.secondary { margin-top: 0.5rem; }
+  .primary-actions.secondary > :first-child { flex: 1; }
+
+  .about {
+    margin-top: 1.2rem;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--line);
+    text-align: left;
+  }
+  .about summary {
+    cursor: pointer;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--muted);
+    min-block-size: 32px;
+    display: flex;
+    align-items: center;
   }
 </style>
