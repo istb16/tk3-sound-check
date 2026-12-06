@@ -10,7 +10,7 @@ vi.mock('../../lib/audio/capture.ts', () => ({
 import VolumeCheck from './VolumeCheck.svelte';
 import { startMonitor } from '../../lib/audio/capture.ts';
 import { ACTIVE_MAX_SPAN_SEC, ACTIVE_WINDOW_SEC } from './level.ts';
-import { sine } from '../../test-support/signals.ts';
+import { pinkNoise, sine, swayingTalk } from '../../test-support/signals.ts';
 
 /**
  * ボリュームチェックのUI。マイクはモックし、テスト側から任意の波形を流し込む。
@@ -71,6 +71,10 @@ beforeEach(() => {
 afterEach(() => {
   if (app) { unmount(app); app = null; }
   document.body.innerHTML = '';
+  // **後片付けでも消す。** 別のテストファイル（App.test.ts）も同じ origin の
+  // localStorage を見るので、基準を保存したまま終わると、同じマイク名で開いた
+  // あちらの画面に「前回の基準」が復元されて「基準を計測する」が出なくなる
+  localStorage.clear();
 });
 
 describe('ボリュームチェック — 画面を開いたとき', () => {
@@ -139,7 +143,7 @@ describe('ボリュームチェック — 測定中', () => {
     await expect.poll(bigText).toBe('声があと 9 秒ぶん');
 
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
   });
 
   it('相対値であることを測定中も断る', async () => {
@@ -158,7 +162,7 @@ describe('ボリュームチェック — 基準との差', () => {
 
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
   });
 
   it('音量が倍（+6dB）になると差が +6.0 と出る', async () => {
@@ -183,7 +187,7 @@ describe('ボリュームチェック — 基準との差', () => {
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
 
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
     // 「基準 -15.1 / 現在 -15.1」の並びは消した
     expect(document.querySelector('.values')).toBeNull();
     // ピークは差を出している間だけ見せる（入力段が0に当たるかは別の話だが、
@@ -196,7 +200,7 @@ describe('ボリュームチェック — 基準との差', () => {
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     await page.getByRole('button', { name: '基準を消す' }).click();
     await expect.element(page.getByText('基準を取ってください')).toBeVisible();
@@ -211,7 +215,7 @@ describe('ボリュームチェック — 収束中（フェーダーを動か�
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
   }
 
   it('窓が置き換わるまでは、数値がまだ動くことと残り秒数を出す', async () => {
@@ -239,7 +243,7 @@ describe('ボリュームチェック — 収束中（フェーダーを動か�
     await withReference();
 
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
     expect(document.body.textContent).not.toContain('ぶんで確定します');
   });
 });
@@ -271,7 +275,7 @@ describe('ボリュームチェック — 基準を測っている間のレベ�
     await page.getByRole('button', { name: '基準を消す' }).click();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
     expect(document.body.textContent).not.toContain('基準を測っている間に');
   });
 });
@@ -285,7 +289,7 @@ describe('ボリュームチェック — 帯域ごとに変化量が違うと�
 
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     // 60Hz を足す。A特性では約27dB落ちるので主役はほぼ動かないが、
     // 入力に入っているエネルギーは4倍になっている
@@ -408,7 +412,7 @@ describe('ボリュームチェック — 停止と後片付け', () => {
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     await page.getByRole('button', { name: '停止' }).click();
     await page.getByRole('button', { name: '測定を開始' }).click();
@@ -440,7 +444,7 @@ describe('ボリュームチェック — 前回の基準（リロードをま�
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     await remount();
     await expect.element(page.getByText(/前回の基準を使っています/)).toBeVisible();
@@ -457,7 +461,7 @@ describe('ボリュームチェック — 前回の基準（リロードをま�
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     // 取り直しを始めるが、揃う前に画面が作り直される（リロード・タブ破棄）
     await page.getByRole('button', { name: '基準を消す' }).click();
@@ -475,7 +479,7 @@ describe('ボリュームチェック — 前回の基準（リロードをま�
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     mockMonitorOk('USB Audio CODEC');
     await remount();
@@ -490,7 +494,7 @@ describe('ボリュームチェック — 前回の基準（リロードをま�
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     await page.getByRole('button', { name: '停止' }).click();
     await remount();
@@ -503,7 +507,7 @@ describe('ボリュームチェック — 前回の基準（リロードをま�
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     await page.getByRole('button', { name: '基準を消す' }).click();
     await remount();
@@ -516,7 +520,7 @@ describe('ボリュームチェック — 前回の基準（リロードをま�
     await startApp();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     await remount();
     await expect.element(page.getByText(/前回の基準を使っています/)).toBeVisible();
@@ -524,7 +528,7 @@ describe('ボリュームチェック — 前回の基準（リロードをま�
     await page.getByRole('button', { name: '基準を消す' }).click();
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
     expect(document.body.textContent).not.toContain('前回の基準');
   });
 });
@@ -640,7 +644,7 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
     await page.getByRole('button', { name: '測定を再開' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
     // 基準が残っているので、窓が埋まれば差の表示に戻る
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
     await expect.element(page.getByRole('button', { name: '基準を消す' })).toBeVisible();
   });
 
@@ -674,7 +678,7 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
     mockMonitorOk();
     await startApp();
     await measureAndSetReference();
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
 
     // 窓は実時間で ACTIVE_MAX_SPAN_SEC 遡れるので、それを越えるまで流す
     feed!(sine(1000, ACTIVE_MAX_SPAN_SEC + 5, 0.05, SR)); // -20dB
@@ -725,7 +729,7 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
     await page.getByRole('button', { name: '測定を再開' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
 
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
     expect(document.body.textContent).not.toContain('破棄しました');
   });
 
@@ -777,7 +781,7 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
     mockMonitorOk();
     await page.getByRole('button', { name: 'もう一度試す' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
     await expect.element(page.getByRole('button', { name: '基準を消す' })).toBeVisible();
   });
 
@@ -794,7 +798,7 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
 
     await page.getByRole('button', { name: '基準を計測する' }).click();
     feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.5, SR));
-    await expect.poll(bigText).toMatch(/±0\.0dB/);
+    await expect.poll(bigText).toMatch(/変化なし/);
     expect(document.body.textContent).not.toContain('基準を破棄しました');
   });
 
@@ -811,3 +815,50 @@ describe('ボリュームチェック — 計測が止まったとき', () => {
   });
 });
 
+
+describe('ボリュームチェック — 話し声の揺れ', () => {
+  // 話し声は文ごとに大きさが揺れ、声10秒ぶんの平均はフェーダーに触れていなくても
+  // ±1〜2.5dB 動く。それを 0.1dB 刻みで出していたので「変わっていないのに
+  // 変わったと出る」と読まれていた
+
+  it('揺れる声で触れていなければ、数字ではなく「変化なし」と見分けられない幅を出す', async () => {
+    mockMonitorOk();
+    await startApp();
+    feed!(swayingTalk(40, SR, 21));
+    await page.getByRole('button', { name: '基準を計測する' }).click();
+    feed!(swayingTalk(80, SR, 22));
+
+    await expect.poll(bigText).toMatch(/変化なし/);
+    await expect.element(page.getByText(/dB より小さい変化は、声の揺れと見分けられません/)).toBeVisible();
+    // 「レベルが変わりました」（収束中）も出さない
+    expect(document.body.textContent).not.toContain('レベルが変わりました');
+    // 細かく合わせたいときの選択肢として、一定の音の案内を添える（必須ではない）
+    await expect.element(page.getByText(/流さなくても使えます/)).toBeVisible();
+  });
+
+  it('揺れる声でも大きく動かせば、0.5dB 刻みの数字と誤差幅を出す', async () => {
+    mockMonitorOk();
+    await startApp();
+    feed!(swayingTalk(40, SR, 23));
+    await page.getByRole('button', { name: '基準を計測する' }).click();
+    feed!(swayingTalk(60, SR, 24));
+    feed!(swayingTalk(30, SR, 25, { gain: 2 }));   // +6dB
+
+    await expect.poll(bigText).toMatch(/^\+\d+\.[05]dB$/);
+    await expect.element(page.getByText(/^誤差 ±\d+\.\d dB$/)).toBeVisible();
+  });
+
+  it('一定の音なら同じ画面のまま 0.1dB 刻みで出し、一定の音の案内は出さない', async () => {
+    mockMonitorOk();
+    await startApp();
+    // 同じ乱数系列を流し続ける（系列ごとにA特性後のレベルが 0.2dB ほど違うため）
+    const noise = pinkNoise(SR * 40, 0.05, 26);
+    feed!(noise.subarray(0, SR * 15));
+    await page.getByRole('button', { name: '基準を計測する' }).click();
+    feed!(noise.subarray(SR * 15, SR * 28));
+    feed!(noise.subarray(SR * 28).map((v) => v * 1.1885));   // +1.5dB
+
+    await expect.poll(bigText).toMatch(/^\+1\.[4-6]dB$/);
+    expect(document.body.textContent).not.toContain('流さなくても使えます');
+  });
+});

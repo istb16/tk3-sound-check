@@ -187,3 +187,51 @@ export function clipHard(data: Float32Array, ceiling = 1): Float32Array {
 export function silence(seconds: number, sampleRate = DEFAULT_SAMPLE_RATE): Float32Array {
   return new Float32Array(Math.round(sampleRate * seconds));
 }
+
+/**
+ * 文ごとに大きさが揺れる「話し声の代用」。
+ *
+ * ピンクノイズの塊（1.5〜3.5秒＝1文）を、間（0.3〜1.2秒）を挟んで並べ、塊ごとに
+ * 標準偏差 `sdDb` の正規乱数で大きさを変える。塊の中は音節ごとに強弱を付ける。**実際の話し声は、同じ人が同じ調子で
+ * 読み上げても文ごとの有効音声レベルが 1.2〜2.0dB 揺れる**（VCTK の実測）ので、
+ * 既定値は 1.7dB。ボリュームチェックが「フェーダーに触れていないのに変わったと
+ * 出す」不具合は、定常音のテストでは再現しなかった。
+ *
+ * `gain` は全体に掛ける倍率（フェーダー操作の代わり）。間には声の 40dB 下の
+ * 暗騒音を敷く（デジタルの無音だとゲートの振る舞いが現実と変わる）。
+ */
+export function swayingTalk(
+  seconds: number,
+  sampleRate: number,
+  seed: number,
+  { sdDb = 1.7, gain = 1, rms = 0.05 }: { sdDb?: number; gain?: number; rms?: number } = {},
+): Float32Array {
+  const rand = rng(seed);
+  const n = Math.round(seconds * sampleRate);
+  const out = new Float32Array(n);
+  const bed = pinkNoise(n, rms * 0.01, seed + 1);
+  let i = 0;
+  let part = 0;
+  while (i < n) {
+    const len = Math.min(n - i, Math.round((1.5 + rand() * 2) * sampleRate));
+    const g = rms * gain * Math.pow(10, (gaussian(rand) * sdDb) / 20);
+    const burst = pinkNoise(len, 1, seed + 100 + part++);
+    // 文の中も一定ではない。音節（0.15〜0.3秒）ごとに強弱があり、標準偏差 5dB で揺れる。
+    // これが無いと、文の境目だけに段差がある「話し声に無い形」になる——実音声では
+    // 文の中の揺れのほうがずっと大きく、段差の判定はそれを基準に揺れを見積もっている
+    let j = 0;
+    while (j < len) {
+      const syl = Math.min(len - j, Math.round((0.15 + rand() * 0.15) * sampleRate));
+      const sg = g * Math.pow(10, (gaussian(rand) * 5) / 20);
+      for (let k = 0; k < syl; k++) {
+        const env = Math.sin((Math.PI * (k + 0.5)) / syl);
+        out[i + j + k] = burst[j + k] * sg * env;
+      }
+      j += syl;
+    }
+    i += len;
+    i += Math.round((0.3 + rand() * 0.9) * sampleRate);
+  }
+  for (let j = 0; j < n; j++) out[j] += bed[j] * gain;
+  return out;
+}

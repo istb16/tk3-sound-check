@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   VolumeMeter, barRatio,
   FLOOR_DB, FRAME_MS, ACTIVE_WINDOW_SEC, ACTIVE_MAX_SPAN_SEC, CLIP_WINDOW_SEC,
-  NEAR_CLIP_WARN_SEC, SHAPE_DISTANCE_DB,
+  NEAR_CLIP_WARN_SEC, SHAPE_DISTANCE_DB, COARSE_BAND_DB,
+  segmentSpreadDb, type MeterState,
 } from './level.ts';
-import { addImpulses, pinkNoise, silence, sine } from '../../test-support/signals.ts';
+import { addImpulses, pinkNoise, silence, sine, swayingTalk } from '../../test-support/signals.ts';
 import { atRms, loadCorpusFile } from '../../test-support/corpus.ts';
 
 const SR = 48000;
@@ -658,6 +659,78 @@ describe('VolumeMeter — 基準を渡し直す（中断・復元）', () => {
 
     resumed.push(pinkNoise(SR * ACTIVE_WINDOW_SEC, 0.05, 73));
     expect(resumed.state.diffDb).toBeCloseTo(0, 0);
+  });
+});
+
+describe('VolumeMeter — 話し声の揺れと誤差幅', () => {
+  // 話し声は、フェーダーに触れていなくても文ごとに大きさが揺れる。声10秒ぶんの平均は
+  // それを 1/√(文の数) しか縮められないので ±1〜2.5dB 動く。誤差の断りなしに
+  // 0.1dB 刻みで出していたのが「変わっていないのに変わったと出る」の正体だった。
+
+  // 2分ぶんの音を何本も流すので、48kHz だと重い（同じブラウザで並列に動く画面の
+  // テストが時間切れになった）。判定はサンプルレートによらないので 16kHz で流す
+  const SR = 16000;
+
+  /** 0.1秒ずつ流し、基準を押した後の state を集める */
+  function run(signal: Float32Array, refAtSec = 30): MeterState[] {
+    const meter = new VolumeMeter(SR);
+    const chunk = SR / 10;
+    const out: MeterState[] = [];
+    let began = false;
+    for (let i = 0; i + chunk <= signal.length; i += chunk) {
+      meter.push(signal.subarray(i, i + chunk));
+      if (!began && i / SR >= refAtSec) { meter.beginReference(); began = true; }
+      const s = meter.state;
+      if (s.diffDb !== null) out.push(s);
+    }
+    return out;
+  }
+
+  it('揺れる声で、フェーダーに触れていなければ「収束中」をほとんど出さない', () => {
+    // 段差の判定が固定の 1.5dB だった頃は、話し声の間ほぼずっと「収束中」
+    // （画面では「レベルが変わりました」）が出ていた
+    const states = run(swayingTalk(120, SR, 11));
+    expect(states.length).toBeGreaterThan(300);
+    const settling = states.filter((s) => s.settlingRemainingSec > 0).length / states.length;
+    expect(settling).toBeLessThan(0.05);
+  });
+
+  it('揺れる声で、フェーダーに触れていなければ差は誤差幅の中に収まる', () => {
+    const states = run(swayingTalk(120, SR, 12));
+    const outside = states.filter((s) => Math.abs(s.diffDb!) > s.diffUncertaintyDb!).length;
+    expect(outside / states.length).toBeLessThan(0.05);
+    // 揺れる素材では幅が広い——画面は 0.5dB 刻みに落とし、一定の音の案内を出す
+    const bands = states.map((s) => s.diffUncertaintyDb!).sort((a, b) => a - b);
+    expect(bands[bands.length >> 1]).toBeGreaterThan(COARSE_BAND_DB);
+  });
+
+  it('一定の音なら、同じ画面のまま誤差幅が狭くなる（モードの切り替えは無い）', () => {
+    const states = run(pinkNoise(SR * 60, 0.05, 13), 15);
+    const bands = states.map((s) => s.diffUncertaintyDb!).sort((a, b) => a - b);
+    expect(bands[bands.length >> 1]).toBeLessThan(0.2);
+  });
+
+  it('揺れる声でも、+6dB 動かせば誤差幅の外へ出て「変わった」と言える', () => {
+    const before = swayingTalk(90, SR, 14);
+    const after = swayingTalk(30, SR, 15, { gain: 2 });
+    const signal = new Float32Array(before.length + after.length);
+    signal.set(before);
+    signal.set(after, before.length);
+    const late = run(signal).filter((s) => s.frames * FRAME_MS / 1000 > 105);
+    expect(late.length).toBeGreaterThan(0);
+    for (const s of late) {
+      expect(s.diffDb!).toBeGreaterThan(s.diffUncertaintyDb!);
+    }
+  });
+
+  it('揺れの見積もりは、フェーダーを動かした段差に引きずられない', () => {
+    // 普通の標準偏差だと段差そのものが「揺れ」に数えられ、大きく動かすほど
+    // 段差が見えなくなる。隣どうしの差の中央値なら効くのは数か所だけ
+    const flat = Array.from({ length: 240 }, (_, i) => 1 + 0.02 * Math.sin(i));
+    const stepped = flat.map((p, i) => (i >= 120 ? p * 4 : p)); // +6dB
+    const a = segmentSpreadDb(flat, 10)!;
+    const b = segmentSpreadDb(stepped, 10)!;
+    expect(b).toBeLessThan(a + 0.3);
   });
 });
 

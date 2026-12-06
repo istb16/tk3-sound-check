@@ -220,6 +220,79 @@ export const SHAPE_BAND_COUNT = SHAPE_BANDS_HZ.length;
 const SHAPE_FLOOR_DB = 60;
 
 /**
+ * 素材の揺れを測るための履歴の長さ[秒]。**有音フレームで数える。**
+ *
+ * **話し声は、フェーダーに触れていなくても文ごとに大きさが揺れる。** 同じ話者が
+ * 同じ日に読み上げた文でも、文ごとの有効音声レベルの標準偏差は 1.2〜2.0dB ある
+ * （VCTK 12話者の実測）。声10秒は3〜4文ぶんしかないので、窓の平均はその揺れを
+ * 1/√3.5 しか縮められず、真値 0dB のところで ±1〜2.5dB 動く。これを誤差の断り
+ * なしに 0.1dB 刻みで出していたのが「変わっていないのに変わったと出る」の正体だった
+ * （`validation/volume-speech.md`）。
+ *
+ * 揺れの大きさは**素材の性質**なので、窓1つ（声2秒のブロックが5つ）からではなく、
+ * もっと長い履歴から測る。5つのばらつきはそれ自体が当てにならず、たまたま小さく
+ * 出た窓で誤差幅が痩せる。2分あれば、ブロックが60個たまる。
+ */
+export const SPREAD_HISTORY_SEC = 120;
+
+/** 誤差幅のブロックの長さ[秒]（声の秒数）。1文の長さの見当 */
+export const SPREAD_BLOCK_SEC = 2;
+
+/**
+ * 誤差幅の倍率。窓の平均どうしの差の標準偏差にこれを掛けた幅の中にある差は、
+ * 素材の揺れと見分けがつかないので**数字ではなく「変化なし」と出す**。
+ *
+ * 決め方は `validation/volume-speech.md`。話し声で、フェーダーに触れていないのに
+ * 幅の外へ出る時間が 5% 未満になるところに置いた。標準正規なら 2 で足りるはずが
+ * それより大きいのは、話し声には文より遅い揺れ（話題・調子）があり、ブロックの
+ * ばらつきが窓どうしの差のばらつきを小さめに見積もるからである。
+ */
+export const UNCERTAINTY_K = 2.5;
+
+/**
+ * 段差の判定に要る倍率。区間どうしの平均の差が、素材の揺れから見込まれる差の
+ * これだけ倍を超えたときだけ段差と呼ぶ。
+ *
+ * 固定の `STEP_DB` だけで判定していたときは、**話し声を測っている間ほぼずっと
+ * 「収束中」が出ていた**（6話者・4分、無操作で 99〜100%）。文の切れ目ごとに
+ * 0.2〜0.5秒の区間どうしが 1.5dB 以上違うからである。`STEP_DB` を誤検出率で
+ * 決めた実測は、定常音と ±2dB の音楽だけだった。
+ *
+ * 決め方は `validation/volume-speech.md`。無操作の話し声で「収束中」が出る時間を
+ * 5% 未満にし、そのうえで +3dB の操作を捕まえられる位置。定常音では素材の揺れが
+ * ほぼ 0 なので、従来どおり `STEP_DB` の判定がそのまま効く。
+ */
+export const STEP_Z = 4.0;
+
+/**
+ * 誤差幅がこれ以上なら、画面は差を 0.5dB 刻みで出す[dB]。
+ *
+ * 話し声の誤差幅は ±2dB 前後、一定の音（ピンクノイズ）は ±0.1dB 未満で、間は空いている。
+ * 0.1dB 刻みが嘘にならない上限として選んだ。
+ */
+export const COARSE_BAND_DB = 0.5;
+
+/** 揺れの見積もりを作り直す間隔（フレーム数、1秒） */
+const SPREAD_REFRESH_FRAMES = 1000 / FRAME_MS;
+
+/** 揺れの履歴の枚数と、誤差幅のブロックの枚数 */
+const SPREAD_HISTORY_FRAMES = (SPREAD_HISTORY_SEC * 1000) / FRAME_MS;
+const SPREAD_BLOCK_FRAMES = (SPREAD_BLOCK_SEC * 1000) / FRAME_MS;
+
+/**
+ * 揺れを見積もるのに要る区間の最小数。これ未満の長さは、測れた最長の長さから外挿する。
+ *
+ * 中央値が段差に引きずられないための数である。区間の途中に段差があると、その区間は
+ * 両隣との差がどちらも大きくなるので、**段差1つで隣どうしの差が2つ汚れる**。
+ * 上げてすぐ戻す（段差2つ）と4つ汚れるので、差が5つ（区間6つ）では中央値が
+ * 段差のほうに取られる——実装したらそうなった。区間12（差11）なら4つ汚れても残る。
+ */
+const SPREAD_MIN_SEGMENTS = 12;
+
+/** 中央値絶対偏差を標準偏差に直す係数。隣り合う差は分散が2倍なので √2 でも割る */
+const MAD_TO_SD = 1 / (0.6745 * Math.SQRT2);
+
+/**
  * 有音とみなす下限[dBFS]。履歴のp95から `rangeDb` 下。
  * 履歴が無い／完全な無音しか無いなら null（下限を引けない）。
  *
@@ -290,6 +363,76 @@ export function shapeDistanceDb(a: readonly number[], b: readonly number[]): num
   let sum = 0;
   for (let i = 0; i < n; i++) sum += Math.abs(a[i] - b[i]);
   return sum / n;
+}
+
+// ==========================================================================
+// 素材の揺れ
+// ==========================================================================
+
+/**
+ * `length` フレームずつの区間の平均レベルが、素材の性質としてどれだけ揺れるか[dB]。
+ * 区間が `SPREAD_MIN_SEGMENTS` に満たなければ null。
+ *
+ * **隣り合う区間の差の中央値から測る。** 普通の標準偏差だと、フェーダーを動かした
+ * 段差そのものが「揺れ」に数えられ、大きく動かすほど段差が見えなくなる。隣どうしの
+ * 差なら段差が効くのは1か所だけで、中央値はそれを無視する。
+ *
+ * **関数として切り出してあるのは、検証スクリプトが同じ規則を測るためである。**
+ */
+export function segmentSpreadDb(powers: readonly number[], length: number): number | null {
+  const count = Math.floor(powers.length / length);
+  if (count < SPREAD_MIN_SEGMENTS) return null;
+  // 新しい側から区切る。古い端の半端は捨てる
+  const start = powers.length - count * length;
+  const levels: number[] = [];
+  for (let k = 0; k < count; k++) {
+    let sum = 0;
+    for (let i = start + k * length; i < start + (k + 1) * length; i++) sum += powers[i];
+    levels.push(sum > 0 ? 10 * Math.log10(sum / length) : FLOOR_DB);
+  }
+  const diffs: number[] = [];
+  for (let k = 1; k < levels.length; k++) diffs.push(Math.abs(levels[k] - levels[k - 1]));
+  return percentile(diffs, 0.5) * MAD_TO_SD;
+}
+
+/**
+ * 素材の揺れの見積もり。区間の長さごとに測り、測れない長さは外挿する。
+ *
+ * 長い区間ほど、測るのに長い履歴が要る（声5秒の区間を6つ並べるには声30秒）。
+ * 測れない長さは、測れた最長の長さから 1/√n で縮める。話し声の揺れは厳密には
+ * 1/√n では縮まない（文より遅い揺れがある）ので、外挿は**小さめ**に出る側に
+ * 外れる——段差を検出しやすい側、つまり従来の挙動に近い側である。
+ */
+export class SpreadModel {
+  private readonly cache = new Map<number, number>();
+  private readonly powers: readonly number[];
+
+  constructor(powers: readonly number[]) { this.powers = powers; }
+
+  /** `length` フレームの区間平均の揺れ[dB]。履歴がまったく足りなければ 0 */
+  sdDb(length: number): number {
+    const hit = this.cache.get(length);
+    if (hit !== undefined) return hit;
+    let value = segmentSpreadDb(this.powers, length);
+    if (value === null) {
+      const longest = Math.floor(this.powers.length / SPREAD_MIN_SEGMENTS);
+      const base = longest >= 1 ? segmentSpreadDb(this.powers, longest) : null;
+      value = base === null ? 0 : base * Math.sqrt(longest / length);
+    }
+    this.cache.set(length, value);
+    return value;
+  }
+}
+
+/**
+ * 声10秒の窓どうしの差の誤差幅[dB]。この幅の中の差は素材の揺れと見分けがつかない。
+ *
+ * 窓はブロック `ACTIVE_WINDOW_SEC / SPREAD_BLOCK_SEC` 個ぶんなので、窓の平均の
+ * 揺れはブロックの揺れの 1/√個数。差は2つの窓の平均の差なので √2 を掛ける。
+ */
+export function uncertaintyDb(spread: SpreadModel, k: number = UNCERTAINTY_K): number {
+  const blocks = ACTIVE_WINDOW_FRAMES / SPREAD_BLOCK_FRAMES;
+  return k * spread.sdDb(SPREAD_BLOCK_FRAMES) * Math.sqrt(2 / blocks);
 }
 
 // ==========================================================================
@@ -401,6 +544,8 @@ export type BlockedBy =
 export interface HeldReading {
   diffDb: number;
   diffZDb: number | null;
+  /** 保持した差の誤差幅[dB]。保持した時点のもの */
+  uncertaintyDb: number;
   /** 測ってから何秒経ったか（実時間） */
   ageSec: number;
 }
@@ -512,6 +657,13 @@ export interface MeterState {
   diffDb: number | null;
   /** 同じ瞬間の重み付け無しの差。主役とは別物なので、食い違うときだけ画面に出す */
   diffZDb: number | null;
+  /**
+   * `diffDb` の誤差幅[dB]。`|diffDb|` がこの中なら、素材の揺れと見分けがつかない。
+   *
+   * 話し声なら ±1.5dB 前後、ピンクノイズのような一定の音なら ±0.05dB 前後になる。
+   * **モードの切り替えは無い**——何を流しているかで幅が勝手に決まる。
+   */
+  diffUncertaintyDb: number | null;
   /** 数値を出せない理由。出せているときは null */
   blockedBy: BlockedBy | null;
   /** 基準の形との距離[dB]。基準か窓が無ければ null */
@@ -568,9 +720,26 @@ export const FLOOR_DB = -120;
  * 「フェーダーが動いたか」は分からない。分かるのは**声10秒ぶん前と今でレベルが
  * 違うこと**だけで、それがこの表示に必要な全部である。
  */
-function detectStep(powers: readonly number[]): { stepDb: number; oldFrames: number } {
+export function detectStep(
+  powers: readonly number[], spread: SpreadModel | null = null, z: number = STEP_Z,
+): { stepDb: number; oldFrames: number } {
   const n = powers.length;
   if (n < STEP_MIN_FRAMES * 2) return { stepDb: 0, oldFrames: 0 };
+
+  /**
+   * 前後 `a`・`b` フレームの区間に要求する段差量[dB]。
+   *
+   * 従来の `STEP_DB`（短い区間ほど大きく要求）と、**素材の揺れから見込まれる差の
+   * `z` 倍**の大きいほう。定常音では後者がほぼ 0 なので従来どおりに効き、話し声では
+   * 文ごとの揺れを段差と呼ばなくなる。
+   */
+  const requiredStepDb = (a: number, b: number): number => {
+    const base = stepThresholdDb(Math.min(a, b));
+    if (spread === null) return base;
+    const sa = spread.sdDb(a);
+    const sb = spread.sdDb(b);
+    return Math.max(base, z * Math.sqrt(sa * sa + sb * sb));
+  };
 
   const prefix = new Float64Array(n + 1);
   for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + powers[i];
@@ -597,7 +766,7 @@ function detectStep(powers: readonly number[]): { stepDb: number; oldFrames: num
     for (let i = from + STEP_MIN_FRAMES; i <= n - STEP_MIN_FRAMES; i++) {
       const db = gapDb(from, i);
       if (db === null) continue;
-      const margin = Math.abs(db) - stepThresholdDb(Math.min(i - from, n - i));
+      const margin = Math.abs(db) - requiredStepDb(i - from, n - i);
       if (margin > bestMargin) { bestMargin = margin; bestSplit = i; }
     }
     return bestSplit < 0 ? null : bestSplit;
@@ -658,6 +827,21 @@ export class VolumeMeter {
   private lastInstantDb = FLOOR_DB;
   private frames = 0;
 
+  /** 素材の揺れを測るための、有音フレームのA特性パワーの履歴（声の2分ぶん） */
+  private spreadPowers: number[] = [];
+  /**
+   * 揺れの見積もり。**1秒ごとにしか作り直さない。**
+   *
+   * 揺れは声2分の履歴から測る素材の性質で、1フレームで変わるものではない。毎フレーム
+   * 作り直すと、段差の判定が区間の長さごとに履歴全体を走査するぶん計算が10倍になる
+   * （スマホの電池と、テストの実行時間に効く）。
+   */
+  private spreadCache: { frame: number; model: SpreadModel } | null = null;
+
+  /** 検証スクリプトが倍率を振るための差し替え口。製品は既定値しか使わない */
+  private readonly uncertaintyK: number;
+  private readonly stepZ: number;
+
   /** 画面から渡された基準。解析器はこれを写しで持つだけで、寿命を持たない */
   private reference: Reference | null = null;
 
@@ -673,12 +857,18 @@ export class VolumeMeter {
   private heldDiffDb: number | null = null;
   private heldDiffZDb: number | null = null;
   private heldAtFrame = 0;
+  private heldUncertaintyDb = 0;
   /** 保持を始めた時点の有音窓のレベル[dBFS]。保持中に段差が来たかを見る */
   private heldLeqDb = FLOOR_DB;
   /** 保持を始めた後に届いた有音フレームのパワー。これと比べて段差を見る */
   private postHoldPowers: number[] = [];
 
-  constructor(sampleRate: number) {
+  constructor(
+    sampleRate: number,
+    tuning: { uncertaintyK?: number; stepZ?: number } = {},
+  ) {
+    this.uncertaintyK = tuning.uncertaintyK ?? UNCERTAINTY_K;
+    this.stepZ = tuning.stepZ ?? STEP_Z;
     this.filter = new AWeightingFilter(sampleRate);
     this.framer = new FrameSplitter((sampleRate * FRAME_MS) / 1000);
     this.gateHistory = new RingWindow((GATE_HISTORY_SEC * 1000) / FRAME_MS);
@@ -814,6 +1004,8 @@ export class VolumeMeter {
     if (active) {
       const bands = this.currentBands();
       this.active.push({ power, powerZ, bands, at: this.frames });
+      this.spreadPowers.push(power);
+      if (this.spreadPowers.length > SPREAD_HISTORY_FRAMES) this.spreadPowers.shift();
       if (this.heldDiffDb !== null) {
         this.postHoldPowers.push(power);
         if (this.postHoldPowers.length > POST_HOLD_FRAMES) this.postHoldPowers.shift();
@@ -882,7 +1074,7 @@ export class VolumeMeter {
       zDb: meanZ > 0 ? dbfs(Math.sqrt(meanZ)) : FLOOR_DB,
       shape: shapeOf(bands),
       // 測ったフレームそのものに段差があれば、この基準は2つのレベルの混合である
-      unsettled: detectStep(this.refPowers).stepDb !== 0,
+      unsettled: detectStep(this.refPowers, this.spread(), this.stepZ).stepDb !== 0,
     };
     this.refCapturing = false;
     this.refPowers = [];
@@ -912,6 +1104,7 @@ export class VolumeMeter {
     if (diff !== null) {
       this.heldDiffDb  = diff.diffDb;
       this.heldDiffZDb = diff.diffZDb;
+      this.heldUncertaintyDb = diff.uncertaintyDb;
       this.heldAtFrame = this.frames;
       this.heldLeqDb   = this.activeLeqDb();
       this.postHoldPowers = [];
@@ -939,7 +1132,15 @@ export class VolumeMeter {
   }
 
   /** いま差を出してよいか。出してよければ差を返す */
-  private liveDiff(): { diffDb: number; diffZDb: number | null } | null {
+  private spread(): SpreadModel {
+    if (this.spreadCache === null || this.frames - this.spreadCache.frame >= SPREAD_REFRESH_FRAMES) {
+      // 履歴は写して渡す。push のたびに配列が動くので、1秒使い回す間に中身が変わらないように
+      this.spreadCache = { frame: this.frames, model: new SpreadModel([...this.spreadPowers]) };
+    }
+    return this.spreadCache.model;
+  }
+
+  private liveDiff(): { diffDb: number; diffZDb: number | null; uncertaintyDb: number } | null {
     if (this.reference === null || !this.active.full) return null;
     const distance = this.shapeDistance();
     if (distance !== null && distance >= SHAPE_DISTANCE_DB) return null;
@@ -949,6 +1150,7 @@ export class VolumeMeter {
     return {
       diffDb:  this.activeLeqDb() - this.reference.db,
       diffZDb: leqZ - this.reference.zDb,
+      uncertaintyDb: uncertaintyDb(this.spread(), this.uncertaintyK),
     };
   }
 
@@ -967,7 +1169,7 @@ export class VolumeMeter {
     // 窓が満たされる前は「あと何秒で収束するか」を言えない（そもそも全体が
     // 収束前である）。満たされてから初めて段差を探す
     const step = this.active.full
-      ? detectStep(this.active.powers)
+      ? detectStep(this.active.powers, this.spread(), this.stepZ)
       : { stepDb: 0, oldFrames: 0 };
 
     const live = this.liveDiff();
@@ -999,12 +1201,14 @@ export class VolumeMeter {
 
       diffDb:  live?.diffDb  ?? null,
       diffZDb: live?.diffZDb ?? null,
+      diffUncertaintyDb: live?.uncertaintyDb ?? null,
       blockedBy,
       shapeDistanceDb: distance,
       held: live === null && this.heldDiffDb !== null
         ? {
             diffDb:  this.heldDiffDb,
             diffZDb: this.heldDiffZDb,
+            uncertaintyDb: this.heldUncertaintyDb,
             ageSec:  ((this.frames - this.heldAtFrame) * FRAME_MS) / 1000,
           }
         : null,
