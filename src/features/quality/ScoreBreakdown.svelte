@@ -1,6 +1,6 @@
 <script lang="ts">
   import { scoreColor, LABELS, type ScoreLabel } from './scores.ts';
-  import type { AudioScores } from './AudioAnalyzer.ts';
+  import { AXIS_MAX, type AudioScores } from './AudioAnalyzer.ts';
   import type { QualityText } from './i18n.ts';
 
   interface Props {
@@ -18,6 +18,9 @@
   <ul class="breakdown">
     {#each LABELS as key}
       {@const v = scores[key]}
+      <!-- 棒の長さと色は満点に対する割合で引く。以前は点数をそのまま % にしており、
+           30点満点の20点が 20% の赤い棒になっていた -->
+      {@const pct = Math.round((v / AXIS_MAX[key]) * 100)}
       <li class="b-row">
         <div class="b-top">
           <span class="b-namewrap">
@@ -27,10 +30,10 @@
             {/if}
           </span>
           <span class="b-desc">{t.categoryDescs[key]}</span>
-          <span class="b-val">{v}</span>
+          <span class="b-score"><span class="b-val">{v}</span><span class="b-max">/{AXIS_MAX[key]}</span></span>
         </div>
         <div class="b-track">
-          <div class="b-fill" style:--v={v} style:background={scoreColor(v)}></div>
+          <div class="b-fill" style:--v={pct} style:background={scoreColor(pct)}></div>
         </div>
       </li>
     {/each}
@@ -98,6 +101,17 @@
     font-variant-numeric: tabular-nums;
     color: var(--ink);
     letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+
+  .b-score { white-space: nowrap; }
+
+  .b-max {
+    margin-left: 0.1rem;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 

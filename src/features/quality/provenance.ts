@@ -409,4 +409,4 @@ export function unreliableAxes(_p: Provenance): ProvenanceAffectedAxis[] {
  * ここで型を閉じているのは provenance.ts が AudioAnalyzer.ts に依存しないため
  * （AudioAnalyzer が provenance を import しており、逆向きは循環になる）。
  */
-type ProvenanceAffectedAxis = 'volume' | 'frequency' | 'reverb' | 'clip' | 'noise';
+type ProvenanceAffectedAxis = 'volume' | 'frequency' | 'clip' | 'noise';

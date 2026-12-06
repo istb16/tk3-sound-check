@@ -24,7 +24,7 @@ import { decodeWav } from './lib/wav.ts';
 import { MANIFEST, REPORT_JSON, REPORT_MD, ROOT, parseArgs } from './lib/paths.ts';
 import {
   estimateClipping, estimateLevel, estimateReverb, estimateSnr, estimateSpectralSlope,
-} from '../src/features/quality/estimators.ts';
+} from '../src/lib/speech/estimators.ts';
 import { detectProvenance } from '../src/features/quality/provenance.ts';
 import {
   analyzeSamples, AXIS_MAX, AXIS_RATIO_PER_UNIT, AXIS_RATIO_UNCERTAINTY,
@@ -53,7 +53,15 @@ interface Row {
   truthValue: number | null;
   estimate: number | null;
   errorLabel: string;
-  scores: { overall: number; volume: number; frequency: number; reverb: number; clip: number; noise: number };
+  scores: { overall: number; volume: number; frequency: number; clip: number; noise: number };
+  /**
+   * 残響の推定が確定値か（減衰イベントの件数と落差の両方が足りたか）。
+   *
+   * 音質チェックが残響を採点していた頃は `unreliable.includes('reverb')` で数えていた。
+   * 残響を採点から外した（#16）ので、推定器の答えをそのまま記録する。推定器は
+   * ルームチェックと SNR の補正で使い続けている。
+   */
+  rt60Confident: boolean;
   /** 残響推定に使えた減衰イベント数（rt60条件の診断用） */
   decayEvents: number | null;
   /**
@@ -86,8 +94,7 @@ interface Row {
    * 製品が「参考値」として扱う軸。
    *
    * 誤差が大きい行が利用者に断りなく出ていないかを確かめるために記録する。
-   * 実測では減衰イベントが3個未満だとRT60のMAEが2.4倍になるので、
-   * そこが reverb として挙がっていることがこの表で確認できる必要がある。
+   * 残響はもう採点しないので、ここに reverb は挙がらない（確定値かは rt60Confident）。
    */
   unreliable: string[];
   /** 総合判定 good/usable/poor */
@@ -310,11 +317,11 @@ function evaluate(item: ManifestItem, samples: Float32Array, mos: number | null)
       overall: scores.overall,
       volume: scores.volume,
       frequency: scores.frequency,
-      reverb: scores.reverb,
       clip: scores.clip,
       noise: scores.noise,
     },
     decayEvents: reverbEst.events,
+    rt60Confident: reverbEst.confident,
     noiseFrames: snrEst.noiseFrames,
     decayEventsT20: reverbEst.perEventDropDb.filter((d) => d >= T20_DROP_DB).length,
     rt60Estimate: reverbEst.rt60Sec,
@@ -405,33 +412,31 @@ interface WeightCandidate {
   weights: Record<string, number>;
 }
 
+// 残響軸を外した（#16）ので4軸。現行は 30/30/20/20
 const WEIGHT_CANDIDATES: WeightCandidate[] = [
-  { name: '現行', weights: { noise: 25, frequency: 25, reverb: 20, volume: 15, clip: 15 } },
-  { name: '均等', weights: { noise: 20, frequency: 20, reverb: 20, volume: 20, clip: 20 } },
-  { name: 'ノイズ重視', weights: { noise: 40, frequency: 15, reverb: 20, volume: 10, clip: 15 } },
-  { name: '残響重視', weights: { noise: 25, frequency: 15, reverb: 35, volume: 10, clip: 15 } },
-  { name: '周波数軽視', weights: { noise: 30, frequency: 10, reverb: 30, volume: 15, clip: 15 } },
-  { name: '周波数重視', weights: { noise: 20, frequency: 40, reverb: 15, volume: 10, clip: 15 } },
+  { name: '現行', weights: { noise: 30, frequency: 30, volume: 20, clip: 20 } },
+  { name: '均等', weights: { noise: 25, frequency: 25, volume: 25, clip: 25 } },
+  { name: 'ノイズ重視', weights: { noise: 45, frequency: 20, volume: 15, clip: 20 } },
+  { name: '周波数軽視', weights: { noise: 40, frequency: 15, volume: 25, clip: 20 } },
+  { name: '周波数重視', weights: { noise: 25, frequency: 45, volume: 15, clip: 15 } },
 ];
 
 /**
- * 周波数軸を25点に固定したまま、残る75点をノイズ/残響/音量/音割れに振り直す候補。
+ * 周波数軸を30点に固定したまま、残る70点をノイズ/音量/音割れに振り直す候補。
  *
  * 周波数の配点だけはこの方法で決められない。帯域制限を含まない条件では周波数軸に
  * 信号が無いので、その配点を下げれば必ず相関は上がる（無情報な軸が総合点を薄めて
  * いるぶんが消えるだけ）。帯域制限を含む条件でも DNSMOS は帯域差を見られない。
  * どちらの群でも「周波数を下げろ」しか出ないので、その問いはここでは扱わない。
  *
- * 一方 ノイズ/残響/音割れ の相対的な重みは DNSMOS が実際に反応する要因なので、
+ * 一方 ノイズ/音割れ の相対的な重みは DNSMOS が実際に反応する要因なので、
  * 周波数を固定して比べれば答えが出る。
  */
 const WEIGHT_CANDIDATES_FIXED_FREQ: WeightCandidate[] = [
-  { name: '現行', weights: { noise: 25, frequency: 25, reverb: 20, volume: 15, clip: 15 } },
-  { name: 'ノイズ寄せ', weights: { noise: 35, frequency: 25, reverb: 15, volume: 10, clip: 15 } },
-  { name: '残響寄せ', weights: { noise: 15, frequency: 25, reverb: 30, volume: 15, clip: 15 } },
-  { name: '音割れ寄せ', weights: { noise: 20, frequency: 25, reverb: 15, volume: 15, clip: 25 } },
-  { name: '音量を削る', weights: { noise: 30, frequency: 25, reverb: 25, volume: 5, clip: 15 } },
-  { name: 'ノイズと残響に集中', weights: { noise: 35, frequency: 25, reverb: 30, volume: 5, clip: 5 } },
+  { name: '現行', weights: { noise: 30, frequency: 30, volume: 20, clip: 20 } },
+  { name: 'ノイズ寄せ', weights: { noise: 45, frequency: 30, volume: 10, clip: 15 } },
+  { name: '音割れ寄せ', weights: { noise: 25, frequency: 30, volume: 15, clip: 30 } },
+  { name: '音量を削る', weights: { noise: 40, frequency: 30, volume: 5, clip: 25 } },
 ];
 
 interface WeightResult {
@@ -622,16 +627,8 @@ const ADVICE_TRUTH: Array<{
     shouldAdvise: (r) => (r.truthValue === null ? null : r.truthValue < 15),
     truthOf: (r) => r.truthValue ?? 99,
   },
-  {
-    code: 'reverb-strong',
-    criterion: 'RT60 > 0.6秒',
-    conditionTypes: ['rt60', 'clean'],
-    // 基準は ANSI S12.60 が小さな教室に求める上限。製品の閾値と同じ値だが、
-    // 偶然ではなく両方この規格から取っている。
-    shouldAdvise: (r) => (r.conditionType === 'clean' ? false
-      : r.rt60Truth === null ? null : r.rt60Truth > 0.6),
-    truthOf: (r) => r.rt60Truth ?? 0,
-  },
+  // 'reverb-strong'（RT60 > 0.6秒）は音質チェックから外した（#16）。部屋の響きは
+  // ルームチェックが目安と比べて言う（validation/room-live.ts）。
   {
     code: 'clipping',
     criterion: 'クリップした標本が1つ以上',
@@ -803,7 +800,7 @@ function drrCapability(rows: Row[]): DrrCapability[] {
       mae: errs.length ? round(errs.reduce((a, b) => a + Math.abs(b), 0) / errs.length, 3) : null,
       maxAbs: errs.length ? round(Math.max(...errs.map(Math.abs)), 3) : null,
       events: round(group.reduce((a, r) => a + (r.decayEvents ?? 0), 0) / group.length, 1),
-      unreliable: group.filter((r) => r.unreliable.includes('reverb')).length,
+      unreliable: group.filter((r) => !r.rt60Confident).length,
     });
   }
   return out;
@@ -872,7 +869,7 @@ function bandProfileStats(rows: Row[]): BandProfileStat[] {
       mae: s.mae === null ? null : round(s.mae, 3),
       maxAbs: s.maxAbs === null ? null : round(s.maxAbs, 3),
       excessOverFlat: s.bias === null || flatBias === null ? null : round(s.bias - flatBias, 3),
-      confident: group.filter((r) => !r.unreliable.includes('reverb')).length,
+      confident: group.filter((r) => r.rt60Confident).length,
     });
   }
   // 平坦を先頭に置く（対照だから）。あとは中帯域のRT60順
@@ -975,23 +972,8 @@ function uncertaintyChecks(rows: Row[]): UncertaintyCheck[] {
     return e.length ? e.reduce((a, b) => a + b, 0) / e.length : null;
   };
 
-  // 残響は確定値の集合で測る。参考値の行は unreliable 経由で別に断定を止めるので、
-  // 定数の根拠に混ぜると二重に安全側へ寄る。
-  const reverbConfident = rows.filter(
-    (r) => ['rt60', 'rt60band', 'rt60rep'].includes(r.conditionType)
-      && !r.unreliable.includes('reverb'));
-  const reverbMae = mae(reverbConfident);
-  if (reverbMae !== null) {
-    const ratio = reverbMae * AXIS_RATIO_PER_UNIT.reverbPerSec;
-    out.push({
-      axis: 'reverb',
-      basis: `確定値のRT60 MAE (n=${reverbConfident.length})`,
-      measuredMae: round(reverbMae, 3),
-      measuredRatio: round(ratio, 3),
-      constant: AXIS_RATIO_UNCERTAINTY.reverb,
-      optimistic: ratio > AXIS_RATIO_UNCERTAINTY.reverb,
-    });
-  }
+  // 残響軸は外した（#16）ので、残響の不確かさの検算は無い。RT60 の推定誤差そのものは
+  // rt60 条件の表（推定器はルームチェックと SNR の補正で使い続けている）。
 
   // ノイズは定常＋多人数の話し声。衝撃性ノイズは provenance の申告で扱うので
   // 除く（含めると定数が 0.2 を超え、ノイズ軸で何も断定できなくなる）。
@@ -1063,7 +1045,7 @@ function dropStrata(rows: Row[]): DropStratum[] {
       bias: errs.length ? round(errs.reduce((a, x) => a + x, 0) / errs.length, 3) : null,
       mae: errs.length ? round(errs.reduce((a, x) => a + Math.abs(x), 0) / errs.length, 3) : null,
       maxAbs: errs.length ? round(Math.max(...errs.map(Math.abs)), 3) : null,
-      confidentNow: group.filter((r) => !r.unreliable.includes('reverb')).length,
+      confidentNow: group.filter((r) => r.rt60Confident).length,
     });
   }
   return out;
@@ -1130,6 +1112,10 @@ function impulseDetection(rows: Row[]): ImpulseDetection | null {
  * 誤差表は「真値をずらしたときにどれだけ当たるか」を測る。しかしこの道具の出力は
  * 3値の判定なので、利用者にとって意味があるのは**同じ部屋を測り直して同じ答えが
  * 出るか**である。推定誤差が判定境界の間隔より広ければ、判定は測定ではなく抽選になる。
+ *
+ * 残響軸があった頃、RT60 0.7秒ではここで判定が3つに割れた。残響を採点から外した
+ * （#16）いまは、真の RT60 を固定すれば判定は残響の推定誤差に左右されないはずで、
+ * この表はそれを確かめる。
  */
 interface ReproducibilityStat {
   rt60Sec: number;
@@ -1137,14 +1123,10 @@ interface ReproducibilityStat {
   measured: number;
   estimateMin: number | null;
   estimateMax: number | null;
-  reverbScoreMin: number;
-  reverbScoreMax: number;
   good: number;
   usable: number;
   poor: number;
   unconfirmed: number;
-  /** 残響の助言が出た件数 */
-  advisedReverb: number;
 }
 
 function reproducibility(rows: Row[]): ReproducibilityStat[] {
@@ -1166,13 +1148,10 @@ function reproducibility(rows: Row[]): ReproducibilityStat[] {
       measured: ests.length,
       estimateMin: ests.length ? round(Math.min(...ests), 3) : null,
       estimateMax: ests.length ? round(Math.max(...ests), 3) : null,
-      reverbScoreMin: Math.min(...group.map((r) => r.scores.reverb)),
-      reverbScoreMax: Math.max(...group.map((r) => r.scores.reverb)),
       good:   group.filter((r) => r.verdict === 'good').length,
       usable: group.filter((r) => r.verdict === 'usable').length,
       poor:   group.filter((r) => r.verdict === 'poor').length,
       unconfirmed: group.filter((r) => r.verdictUnconfirmed).length,
-      advisedReverb: group.filter((r) => r.advice.includes('reverb-strong')).length,
     });
   }
   return out;
@@ -1209,7 +1188,8 @@ const MONOTONICITY_TARGETS: Array<{ type: string; axis: keyof Row['scores']; exp
   { type: 'snr',    axis: 'noise',     expectedSign: +1 }, // SNRが高いほどノイズ点は高い
   { type: 'clip',   axis: 'clip',      expectedSign: -1 }, // クリップ率が高いほど音割れ点は低い
   { type: 'cutoff', axis: 'frequency', expectedSign: +1 }, // 帯域が広いほど周波数点は高いべき
-  { type: 'rt60',   axis: 'reverb',    expectedSign: -1 }, // 残響が長いほど残響点は低い
+  // 音質チェックは残響を採点しない（#16）。残響が長くても総合点は動かないのが正しい
+  { type: 'rt60',   axis: 'overall',   expectedSign:  0 },
   // 残響エネルギーは信号由来。ノイズ軸が反応したら二重減点なので、無相関が正しい。
   { type: 'rt60',   axis: 'noise',     expectedSign:  0 },
   // 傾きが緩い（0に近い）ほど周波数点は高いべき。帯域は削っていないので、
@@ -1219,9 +1199,6 @@ const MONOTONICITY_TARGETS: Array<{ type: string; axis: keyof Row['scores']; exp
   // ただし上側はピーク上限に当たって -12dBFS 以上に到達できないため、実際に
   // 観測できるのは「小さすぎる側」だけになる。その範囲では単調増加が正しい。
   { type: 'level',  axis: 'volume',    expectedSign: +1 },
-  // 直接音対残響比が大きい（=マイクが近い）ほど残響は乗らないので、残響点は高い。
-  // これは欠陥ではなく実際の聞こえ方だが、「部屋の評価」としては交絡になる。
-  { type: 'drr',    axis: 'reverb',    expectedSign: +1 },
   // 非定常ノイズでも、SNRが高いほどノイズ点は高いべき。定常ノイズ(snr)と同じ推定器を
   // 使っているので、同じ期待符号で並べれば「どのノイズなら測れているか」が読める。
   { type: 'snrbabble',  axis: 'noise', expectedSign: +1 },
@@ -1474,11 +1451,11 @@ function renderMarkdown(report: ReturnType<typeof buildReport>): string {
     L.push('> モデルの盲点に合わせているだけで判定が良くなったわけではない。');
     L.push('> 候補間で相関が大きく開かないなら「この方法では配点を決められない」が結論。');
     L.push('');
-    L.push('| 配点 | ノイズ | 周波数 | 残響 | 音量 | 音割れ | ρ (素材平均) | ρ (まとめ) |');
-    L.push('|---|---:|---:|---:|---:|---:|---:|---:|');
+    L.push('| 配点 | ノイズ | 周波数 | 音量 | 音割れ | ρ (素材平均) | ρ (まとめ) |');
+    L.push('|---|---:|---:|---:|---:|---:|---:|');
     for (const c of w.candidates) {
       L.push(
-        `| ${c.name} | ${c.weights.noise} | ${c.weights.frequency} | ${c.weights.reverb} | ` +
+        `| ${c.name} | ${c.weights.noise} | ${c.weights.frequency} | ` +
         `${c.weights.volume} | ${c.weights.clip} | ${c.rho ?? 'n/a'} | ${c.rhoPooled ?? 'n/a'} |`,
       );
     }
@@ -1497,15 +1474,15 @@ function renderMarkdown(report: ReturnType<typeof buildReport>): string {
         L.push(`| ${axis} | ${rho ?? 'n/a'} |`);
       }
       L.push('');
-      L.push('周波数25点を固定して残りを振り直した場合。周波数の配点だけはこの方法では');
+      L.push('周波数30点を固定して残りを振り直した場合。周波数の配点だけはこの方法では');
       L.push('決められない（帯域制限を含まない条件では周波数軸に信号が無く、含む条件でも');
       L.push('DNSMOSは帯域差を見られないので、どちらでも「下げろ」しか出ない）。');
       L.push('');
-      L.push('| 配点 | ノイズ | 周波数 | 残響 | 音量 | 音割れ | ρ |');
-      L.push('|---|---:|---:|---:|---:|---:|---:|');
+      L.push('| 配点 | ノイズ | 周波数 | 音量 | 音割れ | ρ |');
+      L.push('|---|---:|---:|---:|---:|---:|');
       for (const c of g.fixedFreq) {
         L.push(
-          `| ${c.name} | ${c.weights.noise} | ${c.weights.frequency} | ${c.weights.reverb} | ` +
+          `| ${c.name} | ${c.weights.noise} | ${c.weights.frequency} | ` +
           `${c.weights.volume} | ${c.weights.clip} | ${c.rho ?? 'n/a'} |`,
         );
       }
@@ -1641,17 +1618,17 @@ function renderMarkdown(report: ReturnType<typeof buildReport>): string {
     L.push('出るか**である。RT60とマイク位置を固定し、応答の実現（乱数）だけを振った条件。');
     L.push('');
     L.push('**推定誤差が判定境界の間隔より広ければ、判定は測定ではなく抽選になる。**');
-    L.push('残響軸は0.2秒で満点・0.9秒で0点の直線なので、RT60の誤差[秒]は 20/0.7 倍して');
-    L.push('点数になる。判定の境界（達成率 0.55 と 0.35）の間隔は 0.20 しかない。');
+    L.push('残響軸があった頃は、RT60 0.7秒でここの判定が3つに割れた（RT60の誤差 0.093秒が');
+    L.push('達成率 0.13 に相当し、境界の間隔 0.20 に近かった）。残響を採点から外した（#16）');
+    L.push('いまは、判定が残響の推定誤差に左右されないことをこの表で確かめる。');
     L.push('');
-    L.push('| 真のRT60[秒] | 件数 | 測定できた | 推定値の範囲[秒] | 残響軸 | good | usable | poor | 断定せず | 残響の助言 |');
-    L.push('|---:|---:|---:|---|---|---:|---:|---:|---:|---:|');
+    L.push('| 真のRT60[秒] | 件数 | 測定できた | 推定値の範囲[秒] | good | usable | poor | 断定せず |');
+    L.push('|---:|---:|---:|---|---:|---:|---:|---:|');
     for (const p of report.reproducibility) {
       const range = p.estimateMin === null ? 'n/a' : `${p.estimateMin} – ${p.estimateMax}`;
       L.push(
         `| ${p.rt60Sec} | ${p.n} | ${p.measured} | ${range} | ` +
-        `${p.reverbScoreMin}–${p.reverbScoreMax} / ${AXIS_MAX.reverb} | ` +
-        `${p.good} | ${p.usable} | ${p.poor} | ${p.unconfirmed} | ${p.advisedReverb} |`,
+        `${p.good} | ${p.usable} | ${p.poor} | ${p.unconfirmed} |`,
       );
     }
     L.push('');
@@ -1704,11 +1681,11 @@ function renderMarkdown(report: ReturnType<typeof buildReport>): string {
 
   L.push('## 14. 劣化なし基準の挙動');
   L.push('');
-  L.push('| id | 総合 | ノイズ | 残響 | 周波数 | 音量 | 音割れ | 帯域上限[Hz] | 検出フラグ | 参考値扱いの軸 |');
-  L.push('|---|---:|---:|---:|---:|---:|---:|---:|---|---|');
+  L.push('| id | 総合 | ノイズ | 周波数 | 音量 | 音割れ | 帯域上限[Hz] | 検出フラグ | 参考値扱いの軸 |');
+  L.push('|---|---:|---:|---:|---:|---:|---:|---|---|');
   for (const r of report.cleanRows) {
     L.push(
-      `| ${r.id} | ${r.scores.overall} | ${r.scores.noise} | ${r.scores.reverb} | ` +
+      `| ${r.id} | ${r.scores.overall} | ${r.scores.noise} | ` +
       `${r.scores.frequency} | ${r.scores.volume} | ${r.scores.clip} | ` +
       `${r.bandwidthHz} | ${r.flags.join(', ') || 'なし'} | ${r.unreliable.join(', ') || 'なし'} |`,
     );

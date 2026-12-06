@@ -235,3 +235,41 @@ export function swayingTalk(
   for (let j = 0; j < n; j++) out[j] += bed[j] * gain;
   return out;
 }
+
+/**
+ * 既知の残響時間で減衰する「話し声の代用」。ルームチェックの検査用。
+ *
+ * ピンクノイズの塊（0.4〜1.0秒＝1フレーズ）のあとに、振幅が `rt60Sec` 秒で
+ * −60dB に達する指数減衰の尾を付け、間（1.0〜1.6秒）を挟んで並べる。
+ * 間の長さは、RT60 1.6秒の尾でも 20dB 落ちきる（約 0.53秒）ように取ってある——
+ * 推定器が確定値と呼ぶには、20dB 落ちきった減衰が要るため。
+ *
+ * 暗騒音は声の有効レベルの `snrDb` 下に、ピンクノイズで敷く。
+ */
+export function decayingTalk(
+  seconds: number,
+  sampleRate: number,
+  rt60Sec: number,
+  seed: number,
+  { snrDb = 50, rms = 0.05 }: { snrDb?: number; rms?: number } = {},
+): Float32Array {
+  const rand = rng(seed);
+  const n = Math.round(seconds * sampleRate);
+  const out = new Float32Array(n);
+  const decay = Math.log(1000) / rt60Sec;
+  let i = 0;
+  let part = 0;
+  while (i < n) {
+    const burstLen = Math.round((0.4 + rand() * 0.6) * sampleRate);
+    const gapLen = Math.round((1.0 + rand() * 0.6) * sampleRate);
+    const src = pinkNoise(burstLen + gapLen, rms, seed + 200 + part++);
+    for (let j = 0; j < burstLen && i + j < n; j++) out[i + j] = src[j];
+    for (let j = 0; j < gapLen && i + burstLen + j < n; j++) {
+      out[i + burstLen + j] = src[burstLen + j] * Math.exp(-decay * (j / sampleRate));
+    }
+    i += burstLen + gapLen;
+  }
+  const bed = pinkNoise(n, rms * Math.pow(10, -snrDb / 20), seed + 1);
+  for (let j = 0; j < n; j++) out[j] += bed[j];
+  return out;
+}

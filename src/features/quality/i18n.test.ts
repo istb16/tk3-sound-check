@@ -23,9 +23,9 @@ describe('T — 翻訳データの完整性', () => {
     }
   });
 
-  it('radarLabels が両言語で 5 要素を持つ', () => {
-    expect(T.ja.radarLabels).toHaveLength(5);
-    expect(T.en.radarLabels).toHaveLength(5);
+  it('radarLabels が両言語で 4 要素を持つ（残響は採点しない）', () => {
+    expect(T.ja.radarLabels).toHaveLength(4);
+    expect(T.en.radarLabels).toHaveLength(4);
   });
 
   it('判定文が両言語で3段階そろっている', () => {

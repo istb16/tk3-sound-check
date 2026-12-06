@@ -9,7 +9,9 @@ vi.mock('../../lib/audio/capture.ts', () => ({
   decodeFile:       vi.fn(),
   recordMicrophone: vi.fn(),
 }));
-vi.mock('./AudioAnalyzer.ts', () => ({
+// 解析だけを差し替え、満点（AXIS_MAX）など画面が引く定数は本物を使う
+vi.mock('./AudioAnalyzer.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./AudioAnalyzer.ts')>()),
   analyzeAudio: vi.fn(),
 }));
 
@@ -43,7 +45,7 @@ const cleanProvenance = {
 } satisfies AudioScores['provenance'];
 
 const mockScores: AudioScores = {
-  overall: 82, noise: 22, reverb: 17, frequency: 21, volume: 13, clip: 9,
+  overall: 65, noise: 22, frequency: 21, volume: 13, clip: 9,
   advice: [{ code: 'muffled' as const, value: -15 }],
   provenance: cleanProvenance,
   rt60Sec: 0.45,
@@ -51,7 +53,6 @@ const mockScores: AudioScores = {
   verdict: { level: 'usable', limitingAxis: 'clip', unconfirmed: false },
   measured: {
     snrDb: 28.4,
-    rt60Sec: 0.45,
     bandwidthHz: 8000,
     activeSpeechDbfs: -17.2,
     clipRate: 0,
@@ -302,7 +303,7 @@ describe('音質チェック — 解析結果表示', () => {
     await expect.element(page.getByText('SIGNAL QUALITY'), { timeout: 3000 }).toBeVisible();
 
     const list = page.getByRole('list');
-    for (const label of ['ノイズ', '残響', '周波数バランス', '音量', '音割れ']) {
+    for (const label of ['ノイズ', '周波数バランス', '音量', '音割れ']) {
       await expect.element(list.getByText(label, { exact: true })).toBeVisible();
     }
   });
@@ -313,10 +314,23 @@ describe('音質チェック — 解析結果表示', () => {
     selectFile(wavFile());
     await expect.element(page.getByText('BREAKDOWN'), { timeout: 3000 }).toBeVisible();
 
-    // 表示順は scores.ts の LABELS 順（noise, reverb, frequency, volume, clip）
+    // 表示順は scores.ts の LABELS 順（noise, frequency, volume, clip）
     const values = [...document.querySelectorAll('.b-val')].map((el) => Number(el.textContent));
-    expect(values).toEqual([22, 17, 21, 13, 9]);
-    expect(document.querySelector('.vu-meter')?.getAttribute('aria-label')).toBe('総合スコア 82点');
+    expect(values).toEqual([22, 21, 13, 9]);
+    expect(document.querySelector('.vu-meter')?.getAttribute('aria-label')).toBe('総合スコア 65点');
+  });
+
+  it('内訳の棒は各軸の満点に対する割合で伸び、満点も添える', async () => {
+    // 以前は点数をそのまま % にしており、30点満点の22点が 22% の棒になっていた
+    mockAnalysisSuccess();
+    mountApp();
+    selectFile(wavFile());
+    await expect.element(page.getByText('BREAKDOWN'), { timeout: 3000 }).toBeVisible();
+
+    const fills = [...document.querySelectorAll<HTMLElement>('.b-fill')].map((el) => el.style.getPropertyValue('--v'));
+    expect(fills).toEqual(['73', '70', '65', '45']);   // 22/30, 21/30, 13/20, 9/20
+    const maxes = [...document.querySelectorAll('.b-max')].map((el) => el.textContent);
+    expect(maxes).toEqual(['/30', '/30', '/20', '/20']);
   });
 
   it('アドバイスがある場合はアドバイスパネルが表示される', async () => {
@@ -333,7 +347,7 @@ describe('音質チェック — 解析結果表示', () => {
     // 判定の3値だけを見せると、境界の誤差圏内であることが利用者に伝わらない。
     mockAnalysisSuccess({
       ...mockScores,
-      verdict: { level: 'usable', limitingAxis: 'reverb', unconfirmed: 'near-boundary' },
+      verdict: { level: 'usable', limitingAxis: 'noise', unconfirmed: 'near-boundary' },
     });
     mountApp();
     selectFile(wavFile());

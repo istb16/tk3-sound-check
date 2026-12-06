@@ -3,8 +3,8 @@ import { type ScoreAxis } from './AudioAnalyzer.ts';
 export type GradeCls = 'good' | 'ok' | 'warn' | 'bad';
 export type ScoreLabel = ScoreAxis;
 
-/** 表示順。環境要因(ノイズ・残響)を先に、機材設定を後に置く */
-export const LABELS: ScoreLabel[] = ['noise', 'reverb', 'frequency', 'volume', 'clip'];
+/** 表示順。マイクとの距離・騒音（ノイズ）と、マイクの特性（周波数）を先に、機材設定を後に置く */
+export const LABELS: ScoreLabel[] = ['noise', 'frequency', 'volume', 'clip'];
 export const SEGMENTS = 20;
 
 export function gradeCls(v: number): GradeCls {

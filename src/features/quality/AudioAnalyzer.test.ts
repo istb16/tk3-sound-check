@@ -144,7 +144,7 @@ function bandLimitedSpeechBuffer(topHz: number, sr = 32000, duration = 2): Audio
 describe('analyzeAudio — 戻り値の型と範囲', () => {
   it('全スコアが 0〜100 の整数で返る', async () => {
     const result = await analyzeAudio(cleanSpeechBuffer());
-    for (const k of ['overall', 'volume', 'frequency', 'reverb', 'clip', 'noise'] as const) {
+    for (const k of ['overall', 'volume', 'frequency', 'clip', 'noise'] as const) {
       expect(result[k], `${k} should be a number`).toBeTypeOf('number');
       expect(result[k], `${k} >= 0`).toBeGreaterThanOrEqual(0);
       expect(result[k], `${k} <= 100`).toBeLessThanOrEqual(100);
@@ -159,16 +159,16 @@ describe('analyzeAudio — 戻り値の型と範囲', () => {
     }
   });
 
-  it('各軸の満点の合計が100になる', () => {
-    const total = Object.values(AXIS_MAX).reduce((a, b) => a + b, 0);
-    expect(total).toBe(100);
+  it('採点するのはマイク側の4軸だけで、残響は採点しない', () => {
+    // 残響時間は部屋の性質で、マイクを替えても直らない。部屋の要因は
+    // 会場側のルームチェックで測る（#16）
+    expect(Object.keys(AXIS_MAX).sort()).toEqual(['clip', 'frequency', 'noise', 'volume']);
+    expect(Object.values(AXIS_MAX).reduce((a, b) => a + b, 0)).toBe(100);
   });
 
   it('overall は各詳細スコアの合計と一致する', async () => {
     const result = await analyzeAudio(cleanSpeechBuffer());
-    expect(result.overall).toBe(
-      result.volume + result.frequency + result.reverb + result.clip + result.noise,
-    );
+    expect(result.overall).toBe(result.volume + result.frequency + result.clip + result.noise);
   });
 
   it('advice は文面ではなくコードで返る（文面は i18n 側）', async () => {
@@ -391,23 +391,6 @@ describe('analyzeAudio — 境界に近いときは断定しない', () => {
     }
   });
 
-  it('残響の不確かさは判定帯の幅の半分以上ある（細かく読めないことの記録）', () => {
-    // 残響軸は 0.2秒で満点・0.9秒で0点なので、確定値のRT60の MAE 0.093秒 は
-    // 達成率 0.13 に相当する。判定の境界の間隔は 0.55-0.35 = 0.20 しかない。
-    // **この不等式が成り立つ限り、残響が限定要因の録音は境界付近で断定できない。**
-    // 推定が良くなって成り立たなくなったら、この行を消してよい。
-    expect(AXIS_RATIO_UNCERTAINTY.reverb).toBeGreaterThanOrEqual((GOOD_RATIO - USABLE_RATIO) / 2);
-  });
-
-  it('残響が測定不能なら残響スコアは満点の半分を超えない', async () => {
-    // 0.6倍にしていた頃は、実測した0.7秒の部屋(13/20)より
-    // 測定不能(12/20)のほうが高得点になっていた。
-    const rnd = () => Math.random() * 2 - 1;
-    const buf = makeBuffer((data) => { for (let i = 0; i < data.length; i++) data[i] = 0.1 * rnd(); });
-    const r = await analyzeAudio(buf);
-    expect(r.rt60Sec).toBeNull();
-    expect(r.reverb).toBeLessThanOrEqual(AXIS_MAX.reverb * 0.5);
-  });
 
   it('実測値は物理量であり、点数ではない', async () => {
     const result = await analyzeAudio(cleanSpeechBuffer());

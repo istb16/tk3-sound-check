@@ -3,7 +3,7 @@ import type { Lang } from '../../shell/i18n.ts';
 import type { AdviceCode } from './AudioAnalyzer.ts';
 import { MIC_DENIED } from '../common-text.ts';
 
-export type CategoryKey = 'volume' | 'frequency' | 'reverb' | 'clip' | 'noise';
+export type CategoryKey = 'volume' | 'frequency' | 'clip' | 'noise';
 export type GradeKey = 'good' | 'ok' | 'warn' | 'bad';
 export type VerdictKey = 'good' | 'usable' | 'poor';
 
@@ -76,8 +76,13 @@ export type QualityText = {
    * 推定誤差は確定値でも MAE 0.05秒、参考値を含めると 0.17秒あり、
    * 2桁で出すと持っていない精度を主張することになる（実際に2桁で出していた）。
    */
-  factRt60: (sec: number) => string;
-  factRt60Unknown: string;
+  /**
+   * 部屋の響き・騒音は会場側のルームチェックで測ることの案内。
+   *
+   * 残響を採点から外した（#16）ので、録った部屋の響きについてはここでは何も言わない。
+   * 黙って消えると「部屋は問題なかった」と読まれかねないので、どこで測るかを添える。
+   */
+  roomCheckNote: string;
   factBandwidth: (hz: number) => string;
   factLevel: (dbfs: number) => string;
   factClipNone: string;
@@ -94,7 +99,7 @@ export type QualityText = {
 export const T: Record<Lang, QualityText> = {
   ja: {
     name:          '音質チェック',
-    summary:       '録音した音声が会議に使えるかを5軸で採点します。',
+    summary:       'このマイクで会議に使える声が録れているかを4軸で採点します。',
     dropMain:      'WAV / MP3 をドロップ',
     dropSub:       'クリックしてファイルを選択',
     dropAriaLabel: 'ファイルをドロップするか、クリックして選択',
@@ -110,20 +115,19 @@ export const T: Record<Lang, QualityText> = {
     grades: { good: '優秀', ok: '良好', warn: '普通', bad: '要改善' },
     categoryNames: {
       noise:     'ノイズ',
-      reverb:    '残響',
       frequency: '周波数バランス',
       volume:    '音量',
       clip:      '音割れ',
     },
     categoryDescs: {
       noise:     '声に対する背景雑音の小ささ (SNR)',
-      reverb:    '部屋の反響の少なさ (残響時間)',
       frequency: '必要な帯域と高音域のこもりのなさ',
       volume:    '発話区間の音量レベルの適切さ',
       clip:      'クリッピングのなさ',
     },
     resetBtn:    'もう一度チェックする',
-    radarLabels: ['ノイズ', '残響', '周波数バランス', '音量', '音割れ'],
+    // レーダーの軸名は内訳より短くする。4軸だと周波数が真横に来て、長い名前は図からはみ出す
+    radarLabels: ['ノイズ', '周波数', '音量', '音割れ'],
     adviceLabel: 'アドバイス',
     adviceTexts: {
       'level-low':  '全体的に音が小さめです。マイクに近づくか、入力ゲインを上げてください。',
@@ -134,14 +138,10 @@ export const T: Record<Lang, QualityText> = {
       muffled: (dbPerOct) =>
         `高音域が緩やかに落ちています（1kHz以上の傾斜 約${dbPerOct.toFixed(0)}dB/oct）。子音が聞き取りにくくなります。` +
         'マイクが服や机で覆われていないか、口元から遠すぎないかを確認してください。',
-      'reverb-strong': (sec) =>
-        `反響が強い部屋です（残響時間 約${sec.toFixed(1)}秒）。` +
-        'カーテンやカーペットで反射を抑えるか、マイクを口元に近づけてください。',
-      'reverb-unmeasurable':
-        '残響を測定できませんでした。発話の切れ目が足りない可能性があります。' +
-        '文の区切りで一拍おいて録音すると測定できます。',
       clipping: '音割れ（クリッピング）が検出されました。マイクの入力音量を下げるか、発声音量を少し抑えてください。',
-      'noise-high': '背景ノイズが目立ちます。静かな環境で録音するか、ノイズの少ないマイクの使用を検討してください。',
+      'noise-high':
+        '声に対して背景ノイズが目立ちます。マイクを口元に近づけると、声だけが大きくなりノイズとの差が開きます。' +
+        '部屋の騒音そのものは、会場側の「ルームチェック」で測れます。',
     },
     provenanceLabel: 'この録音について',
     provenanceIntro:
@@ -166,38 +166,39 @@ export const T: Record<Lang, QualityText> = {
     provenanceUnreliableTitle: '加工の痕跡があるため、この軸のスコアは信用できません',
     verdictLabel: '判定',
     verdicts: {
-      good:   'この環境は会議の録音に十分です。',
-      usable: 'この環境でも会議はできますが、改善の余地があります。',
-      poor:   'この環境は会議の録音に適していません。',
+      good:   'このマイクで、会議に十分な声が録れています。',
+      usable: 'このマイクでも会議はできますが、改善の余地があります。',
+      poor:   'このマイクの録れ方は、会議に適していません。',
     },
     verdictLimitedBy: (axis) => `いちばん足を引っ張っているのは「${axis}」です。`,
     verdictUnconfirmed: (axis) =>
       `他の項目は良好ですが、「${axis}」を測定できなかったため、` +
-      'この環境が会議に十分かどうかは確認できていません。',
+      'このマイクで会議に十分かどうかは確認できていません。',
     verdictNearBoundary: (axis) =>
       `「${axis}」の測定値が段階の境目に近く、推定誤差の範囲に入っています。` +
       'どちらとも言えないので、良いほうには寄せていません。',
     factsLabel: '実測値',
     factSnr:       (db) => `背景ノイズ: 声より ${db.toFixed(0)}dB 小さい`,
-    factRt60:      (sec) => `残響時間: 約 ${sec.toFixed(1)} 秒`,
-    factRt60Unknown: '残響時間: 測定できませんでした',
+    roomCheckNote:
+      '部屋の響き（残響時間）はこの採点に含めていません。マイクを替えても直らない部屋の性質なので、' +
+      '会場側の「ルームチェック」で測ってください。',
     factBandwidth: (hz) => `帯域上限: 約 ${(Math.round(hz / 100) / 10).toFixed(1)} kHz`,
     factLevel:     (dbfs) => `発話レベル: ${dbfs.toFixed(1)} dBFS`,
     factClipNone:  'クリッピング: なし',
     factClip:      (percent) => `クリッピング: 有音区間の ${percent.toFixed(2)}%`,
-    micHint: '10秒間、いつも通りの声で話してください。文の区切りで一拍おくと、残響も測定できます。',
+    micHint: '10秒間、いつも通りの声で話してください。文の区切りで一拍おくと、背景ノイズも測定できます。',
     saveWav: '録音をWAVで保存',
     saveWavHint: '解析したままの音声（32bit float・無圧縮）を保存します。',
     micScriptLabel: '読み上げ文の例',
     micScript: [
       'これはマイクのテストです。',
       'いま、静かな環境で録音しています。',
-      'この部屋は会議に使えるでしょうか。',
+      'このマイクで会議に使えるでしょうか。',
     ],
   },
   en: {
     name:          'Audio Quality Check',
-    summary:       'Scores a recording on five axes to say whether it is good enough for meetings.',
+    summary:       'Scores on four axes whether this microphone captures a voice good enough for meetings.',
     dropMain:      'Drop WAV / MP3',
     dropSub:       'Click to select a file',
     dropAriaLabel: 'Drop a file or click to select',
@@ -211,20 +212,18 @@ export const T: Record<Lang, QualityText> = {
     grades: { good: 'Excellent', ok: 'Good', warn: 'Fair', bad: 'Poor' },
     categoryNames: {
       noise:     'Noise',
-      reverb:    'Reverberation',
       frequency: 'Frequency Balance',
       volume:    'Volume',
       clip:      'Clipping',
     },
     categoryDescs: {
       noise:     'Background noise relative to speech (SNR)',
-      reverb:    'Absence of room reverberation (RT60)',
       frequency: 'Sufficient bandwidth, no muffling of high frequencies',
       volume:    'Appropriate level during active speech',
       clip:      'Absence of clipping/distortion',
     },
     resetBtn:    'Check again',
-    radarLabels: ['Noise', 'Reverberation', 'Frequency Balance', 'Volume', 'Clipping'],
+    radarLabels: ['Noise', 'Frequency', 'Volume', 'Clipping'],
     adviceLabel: 'Advice',
     adviceTexts: {
       'level-low':  'The audio is a little quiet overall. Move closer to the microphone or raise the input gain.',
@@ -235,14 +234,10 @@ export const T: Record<Lang, QualityText> = {
       muffled: (dbPerOct) =>
         `High frequencies roll off gradually (slope about ${dbPerOct.toFixed(0)} dB/oct above 1 kHz), ` +
         'which makes consonants hard to hear. Check that the microphone is not covered by clothing or a desk, and that it is not too far from your mouth.',
-      'reverb-strong': (sec) =>
-        `This room is quite reverberant (reverberation time about ${sec.toFixed(1)} s). ` +
-        'Add curtains or a rug to absorb reflections, or bring the microphone closer to your mouth.',
-      'reverb-unmeasurable':
-        'Reverberation could not be measured \u2014 there may not be enough gaps between phrases. ' +
-        'Pausing briefly between sentences makes it measurable.',
       clipping: 'Clipping (distortion) was detected. Lower the microphone input level, or speak a little more softly.',
-      'noise-high': 'Background noise is noticeable. Record in a quieter place, or consider a microphone with a lower noise floor.',
+      'noise-high':
+        'Background noise is noticeable against the voice. Moving the microphone closer to the mouth raises only ' +
+        'the voice and widens the gap. The room noise itself can be measured with Room Check on the venue side.',
     },
     provenanceLabel: 'About this recording',
     provenanceIntro:
@@ -268,33 +263,34 @@ export const T: Record<Lang, QualityText> = {
     provenanceUnreliableTitle: 'Signs of processing were found — this score is not trustworthy',
     verdictLabel: 'Verdict',
     verdicts: {
-      good:   'This environment is good enough for recording meetings.',
-      usable: 'Meetings will work here, but there is room for improvement.',
-      poor:   'This environment is not suitable for recording meetings.',
+      good:   'This microphone captures a voice good enough for meetings.',
+      usable: 'Meetings will work with this microphone, but there is room for improvement.',
+      poor:   'The way this microphone captures the voice is not suitable for meetings.',
     },
     verdictLimitedBy: (axis) => `The limiting factor is ${axis}.`,
     verdictUnconfirmed: (axis) =>
       `Everything else looks good, but ${axis} could not be measured, ` +
-      'so we cannot confirm this environment is good enough for meetings.',
+      'so we cannot confirm this microphone is good enough for meetings.',
     verdictNearBoundary: (axis) =>
       `The ${axis} measurement sits close to the boundary between grades, inside the ` +
       'estimation error. We cannot call it either way, so we have not rounded up.',
     factsLabel: 'Measurements',
     factSnr:       (db) => `Background noise: ${db.toFixed(0)} dB below speech`,
-    factRt60:      (sec) => `Reverberation time: about ${sec.toFixed(1)} s`,
-    factRt60Unknown: 'Reverberation time: could not be measured',
+    roomCheckNote:
+      'Room reverberation is not part of this score. It is a property of the room that a different microphone ' +
+      'will not fix — measure it with Room Check on the venue side.',
     factBandwidth: (hz) => `Bandwidth: about ${(Math.round(hz / 100) / 10).toFixed(1)} kHz`,
     factLevel:     (dbfs) => `Speech level: ${dbfs.toFixed(1)} dBFS`,
     factClipNone:  'Clipping: none',
     factClip:      (percent) => `Clipping: ${percent.toFixed(2)}% of active audio`,
-    micHint: 'Speak normally for 10 seconds. Pausing between sentences lets us measure reverberation too.',
+    micHint: 'Speak normally for 10 seconds. Pausing between sentences lets us measure the background noise too.',
     saveWav: 'Save recording as WAV',
     saveWavHint: 'Saves exactly what was analysed (32-bit float, uncompressed).',
     micScriptLabel: 'Example script',
     micScript: [
       'This is a microphone test.',
       'I am recording in a quiet room.',
-      'Would this room work for a meeting?',
+      'Would this microphone work for a meeting?',
     ],
   },
 };
