@@ -157,6 +157,28 @@ export type VolumeText = MonitorText & {
   measuring: string;
   /** 相対値であることの断り。絶対音圧と誤解されると判断を誤る */
   relativeNote: string;
+  /**
+   * 場所ごとの記録（客席の場所ごとの音量差）。#16
+   *
+   * 基準の場所を 0dB として、席を移りながら記録して並べる。同じ端末どうしの差なので、
+   * マイク感度が分からなくても場所の間の差は正しい。
+   */
+  placesLabel: string;
+  recordPlaceBtn: string;
+  /** 測っている最中。残りは声の秒数 */
+  placeCapturing: (sec: string) => string;
+  cancelPlaceBtn: string;
+  /** 測っている間にレベルが変わったので記録しなかった */
+  placeUnsettled: string;
+  /** 基準と違う音だったので記録しなかった */
+  placeDifferentSound: string;
+  placesHint: string;
+  placeName: (n: number) => string;
+  referencePlace: string;
+  removePlace: (n: number) => string;
+  /** 記録した場所の中で、いちばん大きい場所と小さい場所の差（基準の場所を含む） */
+  placesSpread: (db: string, band: string) => string;
+  placesSpreadWithin: (band: string) => string;
 };
 
 export const T: Record<Lang, VolumeText> = {
@@ -222,6 +244,21 @@ export const T: Record<Lang, VolumeText> = {
     clipDuration:      (sec) => `直近10秒のうち ${sec.toFixed(1)} 秒`,
     clipNone:          'なし',
     measuring:         '測定中',
+    placesLabel:    '場所ごとの記録（基準の場所を 0 dB として）',
+    recordPlaceBtn: 'この場所を測る',
+    placeCapturing: (sec) => `この場所を測っています… 声あと ${sec} 秒ぶん`,
+    cancelPlaceBtn: 'やめる',
+    placeUnsettled: '測っている間にレベルが変わったので記録しませんでした。席に着いたまま、もう一度測ってください。',
+    placeDifferentSound: '基準と違う音（拍手・音楽など）を測っていたので記録しませんでした。声のときにもう一度測ってください。',
+    placesHint:
+      '席を移って座ってから「この場所を測る」を押すと、そこから声10秒ぶんで基準の場所との差を測ります。' +
+      'スピーカーにいちばん近い席・遠い席・端の席を測ると、客席の中での音量の差が分かります。' +
+      '同じ端末どうしの差なので、マイクの感度が分からなくても正しく比べられます。',
+    placeName:      (n) => `場所${n}`,
+    referencePlace: '基準の場所',
+    removePlace:    (n) => `場所${n}を消す`,
+    placesSpread:   (db, band) => `いちばん大きい場所と小さい場所の差: ${db} dB（誤差 ±${band} dB）`,
+    placesSpreadWithin: (band) => `記録した場所の差は、すべて誤差（±${band} dB）の範囲内です。`,
     relativeNote:
       '表示は相対値です。マイクが校正されていないため dB(A) ではありません。',
     errorFailed:    (msg) => `測定を開始できませんでした: ${msg}`,
@@ -290,6 +327,22 @@ export const T: Record<Lang, VolumeText> = {
     clipDuration:      (sec) => `${sec.toFixed(1)} s of the last 10 s`,
     clipNone:          'none',
     measuring:         'Measuring',
+    placesLabel:    'Places (the reference place is 0 dB)',
+    recordPlaceBtn: 'Measure this place',
+    placeCapturing: (sec) => `Measuring this place… ${sec} s of voice to go`,
+    cancelPlaceBtn: 'Cancel',
+    placeUnsettled: 'The level changed while measuring, so it was not recorded. Stay seated and measure again.',
+    placeDifferentSound: 'A different sound from the reference (applause, music) was measured, so it was not recorded. Measure again during speech.',
+    placesHint:
+      'Move to a seat, sit down, then press “Measure this place”: the next 10 s of voice is compared with the ' +
+      'reference place. Measure the seats nearest to and farthest from the speakers, and the side seats, to see ' +
+      'how the level varies across the audience. It is a difference within one device, so it holds even without ' +
+      'knowing the microphone sensitivity.',
+    placeName:      (n) => `Place ${n}`,
+    referencePlace: 'Reference place',
+    removePlace:    (n) => `Remove place ${n}`,
+    placesSpread:   (db, band) => `Loudest versus quietest place: ${db} dB (±${band} dB)`,
+    placesSpreadWithin: (band) => `All recorded places are within the error (±${band} dB).`,
     relativeNote:
       'Values are relative. The microphone is not calibrated, so these are not dB(A).',
     errorFailed:    (msg) => `Could not start measuring: ${msg}`,

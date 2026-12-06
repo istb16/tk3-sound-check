@@ -743,3 +743,87 @@ describe('表示の整形', () => {
     expect(barRatio(-35)).toBeLessThan(1);
   });
 });
+
+describe('VolumeMeter — 場所の測定（客席の音量差）', () => {
+  const R = 16000;
+  function withRef(): VolumeMeter {
+    const m = new VolumeMeter(R);
+    m.push(sine(1000, 2, 0.25, R));
+    m.beginReference();
+    m.push(sine(1000, ACTIVE_WINDOW_SEC, 0.25, R));
+    expect(m.state.referenceResult).not.toBeNull();
+    return m;
+  }
+
+  it('基準が無ければ始めない', () => {
+    const m = new VolumeMeter(R);
+    expect(m.beginPlace()).toBe(false);
+    expect(m.state.placeCapturing).toBe(false);
+  });
+
+  it('押してから先の声10秒ぶんで測る。押す前の窓（前の席の声）は混ぜない', () => {
+    const m = withRef();
+    // 席を移って2秒。窓の8割はまだ基準の席の声
+    m.push(sine(1000, 2, 0.125, R));
+    expect(m.beginPlace()).toBe(true);
+    m.push(sine(1000, ACTIVE_WINDOW_SEC / 2, 0.125, R));
+    expect(m.state.placeCapturing).toBe(true);
+    expect(m.state.placeRemainingSec).toBeCloseTo(ACTIVE_WINDOW_SEC / 2, 0);
+    m.push(sine(1000, ACTIVE_WINDOW_SEC / 2, 0.125, R));
+    const r = m.state.placeResult!;
+    expect(m.state.placeCapturing).toBe(false);
+    expect(r.diffDb).toBeCloseTo(-6.02, 1);
+    expect(r.unsettled).toBe(false);
+    expect(r.differentSound).toBe(false);
+    // 基準はそのまま
+    expect(m.state.referenceResult).not.toBeNull();
+  });
+
+  it('測っている間にレベルが変わったら、混合として印を付ける', () => {
+    const m = withRef();
+    m.beginPlace();
+    // 前半と後半で 9dB 違う（有音の幅 12dB の内側なので、両方とも平均に入る）
+    m.push(sine(1000, ACTIVE_WINDOW_SEC / 2, 0.125, R));
+    m.push(sine(1000, ACTIVE_WINDOW_SEC / 2, 0.35, R));
+    expect(m.state.placeResult!.unsettled).toBe(true);
+  });
+
+  it('基準と違う音を測ったら印を付ける', () => {
+    const m = withRef();
+    m.beginPlace();
+    m.push(pinkNoise(ACTIVE_WINDOW_SEC * R, 0.1, 1));
+    expect(m.state.placeResult!.differentSound).toBe(true);
+  });
+
+  it('基準を取り直すと、場所の測定は中止する', () => {
+    const m = withRef();
+    m.beginPlace();
+    m.push(sine(1000, 2, 0.25, R));
+    m.beginReference();
+    expect(m.state.placeCapturing).toBe(false);
+  });
+});
+
+describe('VolumeMeter — 場所の測定は基準より大きく下がった席も追う', () => {
+  it('基準から 15dB 小さい席でも、弱い音節を落とさずに差を出す（比較の窓は 12dB で黙る）', () => {
+    const R = 16000;
+    const m = new VolumeMeter(R);
+    const talk = (gain: number, sec: number, seed: number) => {
+      const x = swayingTalk(sec, R, seed);
+      for (let i = 0; i < x.length; i++) x[i] *= gain;
+      return x;
+    };
+    m.push(talk(1, 5, 1));
+    m.beginReference();
+    m.push(talk(1, 30, 2));
+    expect(m.state.referenceResult).not.toBeNull();
+    const g = 10 ** (-15 / 20);
+    m.push(talk(g, 2, 3));
+    m.beginPlace();
+    m.push(talk(g, 30, 4));
+    const r = m.state.placeResult;
+    expect(r).not.toBeNull();
+    expect(r!.diffDb).toBeGreaterThan(-15 - r!.uncertaintyDb - 0.5);
+    expect(r!.diffDb).toBeLessThan(-15 + r!.uncertaintyDb + 0.5);
+  });
+});

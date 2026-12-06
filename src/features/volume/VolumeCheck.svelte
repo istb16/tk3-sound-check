@@ -20,6 +20,7 @@
     VolumeMeter, barRatio, FLOOR_DB, ACTIVE_WINDOW_SEC,
     BAND_MISMATCH_DB, NEAR_CLIP_WARN_SEC, COARSE_BAND_DB,
     type BlockedBy, type HeldReading, type MeterState, type Reference,
+    type PlaceReading,
   } from './level.ts';
   import {
     REFERENCE_TOUCH_INTERVAL_MS,
@@ -82,6 +83,31 @@
   let lastTouchedAt = 0;
 
   let meter: VolumeMeter | null = null;
+
+  /**
+   * 場所ごとの記録。基準の場所を 0dB として、そのときの差と誤差幅を写して並べる（#16）。
+   *
+   * **基準と一緒に生まれ、基準と一緒に消える。** 記録は「この基準との差」なので、基準を
+   * 消す・取り直す・別のマイクで捨てる、のどれでも意味を失う。中断（画面が消えた）では
+   * 基準を持ち越すので、記録も持ち越す。
+   */
+  interface Place { n: number; diffDb: number; bandDb: number; }
+  let places = $state<Place[]>([]);
+  let placeSeq = 0;
+  /** この場所を測っている最中か。押してから先の声10秒ぶんを平均する（基準と同じ） */
+  let capturingPlace = $state(false);
+  let placeRemainingSec = $state(ACTIVE_WINDOW_SEC);
+  /** 最後に受け取った結果。解析器が作り直されると別物になるので、番号ではなく同一性で見る */
+  let lastPlaceResult: PlaceReading | null = null;
+  /** 記録しなかった理由。空文字なら問題なし */
+  let placeIssue = $state<'' | 'unsettled' | 'different-sound'>('');
+
+  function clearPlaces(): void {
+    places = [];
+    placeSeq = 0;
+    capturingPlace = false;
+    placeIssue = '';
+  }
 
   /**
    * 画面を離れている最中か。**「停止を押した」と「画面が消えた」を分けるための旗。**
@@ -153,6 +179,7 @@
       // 基準が10分以内の再訪で黙って復元される
       if (reason === 'user') {
         reference = null;
+        clearPlaces();
         referenceDropped = '';
         restoredCapturedAt = null;
         if (!leavingScreen) clearStoredReference();
@@ -166,7 +193,7 @@
     wakeLock: true,
   });
 
-  const state = $derived(session.state);
+  const monitorState = $derived(session.state);
   const deviceLabel = $derived(session.deviceLabel);
   /**
    * 端末側のAGCを切れなかった。制約を出しただけで通ったことにはしない——
@@ -241,6 +268,7 @@
 
   function dropReference(why: 'device-changed' | 'device-unknown'): void {
     reference = null;
+    clearPlaces();
     referenceDropped = why;
     restoredCapturedAt = null;
   }
@@ -261,6 +289,21 @@
 
     capturingRef    = s.referenceCapturing;
     refRemainingSec = s.referenceRemainingSec;
+
+    capturingPlace    = s.placeCapturing;
+    placeRemainingSec = s.placeRemainingSec;
+    if (s.placeResult !== null && s.placeResult !== lastPlaceResult) {
+      lastPlaceResult = s.placeResult;
+      const r = s.placeResult;
+      // 移動の途中で押した・拍手が入った結果は**並べない**。並べると、場所の差として
+      // 読まれる数字の中に、場所と関係のない差が混ざる
+      if (r.unsettled) placeIssue = 'unsettled';
+      else if (r.differentSound) placeIssue = 'different-sound';
+      else if (reference !== null) {
+        placeIssue = '';
+        places = [...places, { n: ++placeSeq, diffDb: r.diffDb, bandDb: r.uncertaintyDb }];
+      }
+    }
     // 測り終えた基準は自分の側へ写して、そのまま保存する。**保存は自動**——
     // リロードもタブ破棄も予告なく来るので、保存ボタンがあると押し忘れるのは
     // いちばん焦っている本番中になる。信用できない基準（測っている間にレベルが
@@ -313,6 +356,7 @@
    */
   function setReference(): void {
     reference = null;
+    clearPlaces();
     restoredCapturedAt = null;
     meter?.beginReference();
     capturingRef = true;
@@ -333,6 +377,7 @@
    */
   function clearReference(): void {
     reference = null;
+    clearPlaces();
     restoredCapturedAt = null;
     meter?.clearReference();
     capturingRef = false;
@@ -358,6 +403,53 @@
   const fmt = (db: number): string => (db <= FLOOR_DB ? '--' : db.toFixed(1));
 
   /**
+   * この場所を測れるか。基準が混合（測っている間に変わった）なら、どの場所の差も
+   * その混合との差になるので測らせない。
+   *
+   * **画面の移動窓の値は写さない。** 席を移った直後の窓には前の席の声が残っているのに、
+   * 段差検出は素材の揺れを超えるまで「収束中」と言わない——実測（VCTK）では移動の
+   * 2秒後に収束中でない状態になる話者が大半で、そこで写すと前の席の値が残る。
+   * 基準と同じく、押してから先の声10秒ぶんで測る。
+   */
+  const canMeasurePlace = $derived(
+    reference !== null && reference.unsettled !== true && !capturingRef && !capturingPlace,
+  );
+
+  function measurePlace(): void {
+    if (!canMeasurePlace) return;
+    placeIssue = '';
+    if (meter?.beginPlace()) {
+      capturingPlace = true;
+      placeRemainingSec = ACTIVE_WINDOW_SEC;
+    }
+  }
+
+  function cancelPlace(): void {
+    meter?.cancelPlace();
+    capturingPlace = false;
+  }
+
+  function removePlace(n: number): void {
+    places = places.filter((p) => p.n !== n);
+  }
+
+  /**
+   * いちばん大きい場所と小さい場所の差。基準の場所（0dB・誤差 0）も含める。
+   * 2つの記録の差の誤差は、それぞれの誤差幅の二乗和の平方根で見積もる。
+   */
+  const spread = $derived.by(() => {
+    if (places.length === 0) return null;
+    const all = [{ diffDb: 0, bandDb: 0 }, ...places];
+    const hi = all.reduce((a, b) => (b.diffDb > a.diffDb ? b : a));
+    const lo = all.reduce((a, b) => (b.diffDb < a.diffDb ? b : a));
+    return { db: hi.diffDb - lo.diffDb, bandDb: Math.hypot(hi.bandDb, lo.bandDb) };
+  });
+
+  /** 差の大きさの表示（符号なし。刻みは誤差幅で決める） */
+  const fmtSpread = (db: number, band: number): string =>
+    (band >= COARSE_BAND_DB ? Math.round(db * 2) / 2 : db).toFixed(1);
+
+  /**
    * 誤差幅が `COARSE_BAND_DB` 以上のときは 0.5dB 刻みで出す。±2dB の誤差がある値を
    * 0.1dB 刻みで出すと、末尾の桁が動くたびに「変わった」と読まれる。
    */
@@ -369,7 +461,7 @@
     band >= COARSE_BAND_DB ? (Math.ceil(band * 2) / 2).toFixed(1) : Math.max(0.1, band).toFixed(1);
 </script>
 
-{#if state === 'stalled'}
+{#if monitorState === 'stalled'}
   <div class="narrow-wrap">
     <div class="panel" role="alert">
       <p class="panel-label stalled-label">{t.stalledTitle}</p>
@@ -383,15 +475,15 @@
       <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
     </div>
   </div>
-{:else if state !== 'listening'}
+{:else if monitorState !== 'listening'}
   <div class="narrow-wrap">
     <div class="panel">
       <p class="note">{t.note}</p>
-      {#if state === 'error'}
+      {#if monitorState === 'error'}
         <p class="error" role="alert">{errorMsg}</p>
       {/if}
-      <button class="btn-primary" onclick={start} disabled={state === 'starting'}>
-        {state === 'error' ? t.retryBtn : t.startBtn}
+      <button class="btn-primary" onclick={start} disabled={monitorState === 'starting'}>
+        {monitorState === 'error' ? t.retryBtn : t.startBtn}
       </button>
     </div>
   </div>
@@ -501,6 +593,54 @@
            これを出さないと警告が何も無いまま数値だけ小さくなる -->
       {#if nearClipping}
         <p class="warn-note" role="status">{t.nearClipWarning(nearClipSeconds)}</p>
+      {/if}
+
+      {#if reference !== null}
+        <!-- 場所ごとの記録。基準の場所を 0dB として、席を移りながら並べる -->
+        <section class="places" aria-labelledby="places-label">
+          <p class="places-label" id="places-label">{t.placesLabel}</p>
+          {#if places.length > 0}
+            <ul class="place-list">
+              <li class="place-row">
+                <span class="place-name">{t.referencePlace}</span>
+                <span class="place-val">0 dB</span>
+              </li>
+              {#each places as p (p.n)}
+                <li class="place-row">
+                  <span class="place-name">{t.placeName(p.n)}</span>
+                  {#if Math.abs(p.diffDb) <= Math.max(p.bandDb, 0.05)}
+                    <span class="place-val muted">{t.noChangeTitle}（±{fmtBand(p.bandDb)}）</span>
+                  {:else}
+                    <span class="place-val">{fmtDiff(p.diffDb, p.bandDb)} dB<span class="place-band">±{fmtBand(p.bandDb)}</span></span>
+                  {/if}
+                  <button class="place-remove" aria-label={t.removePlace(p.n)} onclick={() => removePlace(p.n)}>×</button>
+                </li>
+              {/each}
+            </ul>
+            {#if spread !== null}
+              <p class="places-spread">
+                {spread.db > Math.max(spread.bandDb, 0.05)
+                  ? t.placesSpread(fmtSpread(spread.db, spread.bandDb), fmtBand(spread.bandDb))
+                  : t.placesSpreadWithin(fmtBand(spread.bandDb))}
+              </p>
+            {/if}
+          {:else}
+            <p class="relative-note">{t.placesHint}</p>
+          {/if}
+          {#if placeIssue !== ''}
+            <p class="place-issue" role="status">
+              {placeIssue === 'unsettled' ? t.placeUnsettled : t.placeDifferentSound}
+            </p>
+          {/if}
+          {#if capturingPlace}
+            <p class="place-capturing" role="status">{t.placeCapturing(placeRemainingSec.toFixed(0))}</p>
+            <button class="btn-quiet place-record" onclick={cancelPlace}>{t.cancelPlaceBtn}</button>
+          {:else}
+            <button class="btn-quiet place-record" onclick={measurePlace} disabled={!canMeasurePlace}>
+              {t.recordPlaceBtn}
+            </button>
+          {/if}
+        </section>
       {/if}
 
       <p class="device">
@@ -646,6 +786,51 @@
   .clip-row.clipping { color: var(--danger); font-weight: 700; }
 
   .mono { font-variant-numeric: tabular-nums; }
+
+  .places {
+    margin-top: 1.2rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--line);
+    text-align: left;
+  }
+
+  .places-label {
+    font-size: 0.6rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+
+  .place-list { margin-top: 0.4rem; list-style: none; }
+
+  .place-row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--line);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .place-name { font-size: 0.82rem; font-weight: 700; color: var(--ink); }
+  .place-val { margin-left: auto; font-size: 0.9rem; font-weight: 800; color: var(--ink); }
+  .place-val.muted { font-size: 0.78rem; font-weight: 600; color: var(--body); }
+  .place-band { margin-left: 0.3rem; font-size: 0.7rem; font-weight: 500; color: var(--muted); }
+
+  .place-remove {
+    border: none;
+    background: none;
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 0.2rem;
+  }
+
+  .places-spread { margin-top: 0.5rem; font-size: 0.82rem; font-weight: 700; color: var(--ink); }
+  .place-record { margin-top: 0.7rem; }
+  .place-capturing { margin-top: 0.6rem; font-size: 0.82rem; font-weight: 700; color: var(--accent, var(--ink)); }
+  .place-issue { margin-top: 0.6rem; font-size: 0.78rem; color: var(--warn, var(--ink)); }
 
   .relative-note {
     margin-top: 0.35rem;

@@ -862,3 +862,82 @@ describe('ボリュームチェック — 話し声の揺れ', () => {
     expect(document.body.textContent).not.toContain('流さなくても使えます');
   });
 });
+
+describe('ボリュームチェック — 場所ごとの記録（客席の音量差）', () => {
+  async function withReference(): Promise<void> {
+    mockMonitorOk();
+    await startApp();
+    await page.getByRole('button', { name: '基準を計測する' }).click();
+    feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
+    await expect.poll(bigText).toMatch(/変化なし/);
+  }
+  /** 席を移り、座ってから「この場所を測る」を押し、声10秒ぶん流す */
+  async function measureAt(amp: number): Promise<void> {
+    feed!(sine(1000, 2, amp, SR)); // 移動の直後。窓の大半はまだ前の席
+    await page.getByRole('button', { name: 'この場所を測る' }).click();
+    await expect.element(page.getByText(/この場所を測っています/)).toBeVisible();
+    feed!(sine(1000, ACTIVE_WINDOW_SEC, amp, SR));
+    await expect.poll(() => document.querySelector('.place-capturing')).toBeNull();
+  }
+  const rows = (): string[] =>
+    [...document.querySelectorAll('.place-row')].map((r) => r.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+
+  it('基準を取るまでは記録の欄を出さない', async () => {
+    mockMonitorOk();
+    await startApp();
+    expect(document.querySelector('.places')).toBeNull();
+  });
+
+  it('押してから先の声で測る。移動直後の窓の値（前の席の声との混合）は記録しない', async () => {
+    await withReference();
+    await measureAt(0.125);
+    await expect.poll(rows).toHaveLength(2);
+    expect(rows()[1]).toMatch(/場所1.*-6\.0 dB/);
+  });
+
+  it('記録を並べ、いちばん大きい場所と小さい場所の差を出す。消すと計算し直す', async () => {
+    await withReference();
+    await measureAt(0.125); // -6dB
+    await measureAt(0.5);   // +6dB
+    await expect.poll(rows).toHaveLength(3);
+    const r = rows();
+    expect(r[0]).toContain('基準の場所');
+    expect(r[1]).toMatch(/場所1.*-6\.0 dB/);
+    expect(r[2]).toMatch(/場所2.*\+6\.0 dB/);
+    await expect.element(page.getByText(/いちばん大きい場所と小さい場所の差: 12\.0 dB/)).toBeVisible();
+
+    await page.getByRole('button', { name: '場所2を消す' }).click();
+    await expect.poll(rows).toHaveLength(2);
+    await expect.element(page.getByText(/いちばん大きい場所と小さい場所の差: 6\.0 dB/)).toBeVisible();
+  });
+
+  it('基準と同じなら「変化なし」と並べ、差があるとは言わない', async () => {
+    await withReference();
+    await measureAt(0.25);
+    await expect.poll(rows).toHaveLength(2);
+    expect(rows()[1]).toContain('変化なし');
+    await expect.element(page.getByText(/すべて誤差/)).toBeVisible();
+  });
+
+  it('測っている間にレベルが変わったら記録せず、測り直しを頼む', async () => {
+    await withReference();
+    await page.getByRole('button', { name: 'この場所を測る' }).click();
+    feed!(sine(1000, ACTIVE_WINDOW_SEC / 2, 0.125, SR));
+    feed!(sine(1000, ACTIVE_WINDOW_SEC / 2, 0.35, SR));
+    await expect.element(page.getByText(/測っている間にレベルが変わったので記録しませんでした/)).toBeVisible();
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('基準を消すと記録も消える（記録はその基準との差だから）', async () => {
+    await withReference();
+    await measureAt(0.125);
+    await expect.poll(rows).toHaveLength(2);
+
+    await page.getByRole('button', { name: '基準を消す' }).click();
+    expect(document.querySelector('.places')).toBeNull();
+    await page.getByRole('button', { name: '基準を計測する' }).click();
+    feed!(sine(1000, ACTIVE_WINDOW_SEC, 0.25, SR));
+    await expect.poll(bigText).toMatch(/変化なし/);
+    expect(rows()).toHaveLength(0);
+  });
+});
