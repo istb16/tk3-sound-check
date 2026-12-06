@@ -30,7 +30,8 @@ import { fftConvolve } from './lib/dsp.ts';
 import { ROOM_WINDOW_SEC, RoomMeter } from '../src/features/room/room.ts';
 import { BAND_SNR_CALL_DB, BAND_SNR_MAX_DB } from '../src/features/room/band-snr.ts';
 import { BiquadCascade, bandpassRbj, highpassRbj, lowpassRbj, type Biquad } from '../src/lib/dsp/biquad.ts';
-import { separateActiveFrames, snrFrameSize } from '../src/lib/speech/estimators.ts';
+import { estimateReverb, estimateSnr, separateActiveFrames, snrFrameSize } from '../src/lib/speech/estimators.ts';
+import { wadaSnr } from '../src/lib/speech/wada.ts';
 import { formatOctaveBand } from '../src/lib/dsp/octave.ts';
 
 const OUT = resolve(ROOT, 'validation', 'room-live.md');
@@ -351,6 +352,46 @@ function report(): void {
   console.log(`書き出し: ${OUT}`);
 }
 
+// --------------------------------------------------------------------------
+// WADA-SNR との突き合わせ（#28 の候補3）
+// --------------------------------------------------------------------------
+
+/**
+ * 画面と同じ 60 秒の窓を 10 秒ずつずらし、今の推定（無音区間を暗騒音とみなす）と、
+ * 雑音のパワーだけを WADA-SNR から取った推定を並べる。WADA は全区間の比を返すので、
+ * 声の有効レベル（有音フレームの観測パワー）は今の推定と共通にして、雑音だけを差し替える。
+ */
+function wadaReport(speakers: string[]): void {
+  const win = ROOM_WINDOW_SEC * SR;
+  console.log(`話者: ${speakers.join(' / ')}`);
+  console.log('| 真の RT60 | DRR | 真の SNR | 今: 偏り / 平均誤差 / 最悪 | WADA: 偏り / 平均誤差 / 最悪 | WADA だけの SNR（全区間）の中央値 |');
+  for (const rt of RT60S) for (const drr of DRRS) for (const snr of [25, 15]) {
+    const cur: number[] = [], wad: number[] = [], raw: number[] = [];
+    for (const x of signalsFor(speakers, rt, drr, snr)) {
+      for (let end = win; end <= x.length; end += 10 * SR) {
+        const w = x.subarray(end - win, end);
+        const rev = estimateReverb(w, SR);
+        const e = estimateSnr(w, SR, rev.rt60Sec);
+        const wd = wadaSnr(w);
+        if (e.snrDb === null || wd === null) continue;
+        cur.push(e.snrDb - snr);
+        const activeObs = e.speechRms ** 2 + e.noiseFloorRms ** 2;
+        wad.push(10 * Math.log10(Math.max(activeObs - wd.noisePower, 1e-20) / wd.noisePower) - snr);
+        raw.push(wd.snrDb);
+      }
+    }
+    const stat = (a: number[]) => {
+      const bias = a.reduce((p, q) => p + q, 0) / a.length;
+      const mae = a.reduce((p, q) => p + Math.abs(q), 0) / a.length;
+      const worst = Math.max(...a.map(Math.abs));
+      return `${bias >= 0 ? '+' : ''}${bias.toFixed(1)} / ${mae.toFixed(1)} / ${worst.toFixed(1)}`;
+    };
+    const med = [...raw].sort((p, q) => p - q)[raw.length >> 1];
+    console.log(`| ${rt} 秒 | ${drr} dB | ${snr} dB | ${stat(cur)} | ${stat(wad)} | ${med.toFixed(1)} dB |`);
+  }
+}
+
 const args = parseArgs(process.argv.slice(2));
+if (args.wada === true) { requireVctk(); wadaReport(args.holdout === true ? HOLDOUT : TUNE); process.exit(0); }
 requireVctk();
 if (args.sweep === true) sweep(); else report();
