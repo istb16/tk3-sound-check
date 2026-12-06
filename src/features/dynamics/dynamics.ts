@@ -196,6 +196,11 @@ export class DynamicsMeter {
     this.seq = 1;
   }
 
+  /** 更新したブロック数。`state` と違って集計をしないので、毎チャンク読んでよい */
+  get blockCount(): number {
+    return this.blocks;
+  }
+
   /** 閉じた区間の集計はもう変わらないので一度だけ計算する */
   private readonly closed = new WeakMap<Section, SectionStats>();
 

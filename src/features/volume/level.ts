@@ -617,17 +617,35 @@ export interface Trend {
   bandDb: number;
 }
 
+/** 推移の 0 の線から外す、直近の点の数（30秒）。0 の線は「30秒以上前」の点で決める */
+const TREND_RECENT_POINTS = 30;
+
+/** 0 の線を「30秒以上前」の点で決めるのに要る点の数 */
+const TREND_BASE_MIN_POINTS = 5;
+
 /**
- * 推移の 0 の線。**並んだ点の古いほう半分（30〜60秒前）の中央値**。
+ * 30秒以上前の点が、0 の線を決められるだけあるか。画面が「30〜60秒前より」と言ってよいかの判定。
+ *
+ * 以前は「並んだ点の古いほう半分」で判定していたので、開いて40秒の時点では 20〜40秒前の点を
+ * 「30〜60秒前」と言っていた（コードレビューで発覚）。
+ */
+export function trendComparable(points: readonly (number | null)[]): boolean {
+  return points.slice(0, Math.max(0, points.length - TREND_RECENT_POINTS))
+    .filter((v) => v !== null).length >= TREND_BASE_MIN_POINTS;
+}
+
+/**
+ * 推移の 0 の線。**30秒以上前（〜60秒前）の点の中央値**。
  *
  * 全点の中央値にすると、ちょうど途中で上げたとき中央値が段差の真ん中に来て、前も後も
  * 帯の中に収まり、上げたことが見えなくなる。古いほうを基準にすれば「さっきと比べて
- * 上がった」が読める。古いほうに点が5つ無いうち（開いた直後）は全点の中央値を使う。
+ * 上がった」が読める。30秒以上前の点が足りないうち（開いた直後）は、図を描くためだけに
+ * 全点の中央値を使う（比べた結果は言わない。`trendComparable`）。
  */
 export function trendBaseline(points: readonly (number | null)[]): number | null {
   const pick = (a: readonly (number | null)[]) => a.filter((v): v is number => v !== null);
-  let base = pick(points.slice(0, Math.floor(points.length / 2)));
-  if (base.length < 5) base = pick(points);
+  let base = pick(points.slice(0, Math.max(0, points.length - TREND_RECENT_POINTS)));
+  if (base.length < TREND_BASE_MIN_POINTS) base = pick(points);
   if (base.length === 0) return null;
   const sorted = [...base].sort((a, b) => a - b);
   return sorted[sorted.length >> 1];

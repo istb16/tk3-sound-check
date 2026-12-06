@@ -41,8 +41,10 @@
     },
     onChunk: (chunk) => {
       if (!meter?.push(chunk)) return;
-      if (meter.state.blocks - lastPaint >= 5 || readout === null) {
-        lastPaint = meter.state.blocks;
+      // 集計（並べ替え）は state を読むたびに走るので、間引く判定には blockCount を使う。
+      // 以前は判定のために毎チャンク state を読み、間引きが効いていなかった（コードレビューで発覚）
+      if (meter.blockCount - lastPaint >= 5 || readout === null) {
+        lastPaint = meter.blockCount;
         readout = meter.state;
       }
     },
@@ -98,6 +100,18 @@
 
   /** ヒストグラム上の位置（0..1） */
   const histX = (lu: number): number => Math.max(0, Math.min(1, (lu - HIST_LO) / (HIST_HI - HIST_LO)));
+
+  /**
+   * 声を拾っているか。**絶対値で切らない**——以前は -60 LUFS で切っており、感度の低いマイクでは
+   * 話していても「声を待っています」と出た（コードレビューで発覚）。LRA と同じゲート
+   * （絶対 −70 LUFS、いまの区間の中央値から −20 LU）を通っていれば声とみなす。
+   */
+  const speaking = $derived.by(() => {
+    const st = readout?.shortTerm ?? null;
+    if (st === null || st <= -70) return false;
+    const med = current?.medianLufs ?? null;
+    return med === null || st > med - 20;
+  });
 
   /** 生のレベルバー（相対の動きだけ。目盛りは無い） */
   const barRatio = (lufs: number | null): number =>
@@ -182,8 +196,8 @@
             </div>
           {/if}
         {/if}
-        <p class="voice" class:on={readout.shortTerm !== null && readout.shortTerm > -60}>
-          {readout.shortTerm !== null && readout.shortTerm > -60 ? t.speaking : t.waitingVoice}
+        <p class="voice" class:on={speaking}>
+          {speaking ? t.speaking : t.waitingVoice}
         </p>
         <button class="btn-primary split" onclick={split}>{t.splitBtn}</button>
         <p class="passive">{t.splitHint}</p>

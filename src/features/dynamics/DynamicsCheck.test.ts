@@ -92,6 +92,13 @@ describe('ダイナミクスチェック — 画面', () => {
     expect(document.querySelector('.sec-table')).toBeNull();
   });
 
+  it('感度の低いマイクでも、話していれば「声を拾っています」と出す（絶対値で切らない）', async () => {
+    await startListening();
+    // 声 -62 LUFS 前後（以前の -60 LUFS の切りでは「声を待っています」になった）
+    feedAll(swayingTalk(8, SR, 4, { gain: 0.02 }));
+    await expect.element(page.getByText('声を拾っています')).toBeVisible();
+  });
+
   it('停止するとマイクを閉じる', async () => {
     await startListening();
     await page.getByRole('button', { name: '停止' }).click();
