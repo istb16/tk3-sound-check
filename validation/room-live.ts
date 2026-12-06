@@ -24,7 +24,9 @@ import { resolve } from 'node:path';
 
 import { ROOT, parseArgs } from './lib/paths.ts';
 import { HOLDOUT_SPEAKERS, TUNE_SPEAKERS, VCTK_SR, joinUtterances, requireVctk, speakerFiles } from './lib/vctk.ts';
-import { activePower, addNoise, pinkNoise as pink, reverberate as reverb } from './lib/room-sim.ts';
+import { activePower, addNoise, pinkNoise as pink, reverberate as reverb, roomImpulseResponse } from './lib/room-sim.ts';
+import { MOD_FREQS_HZ, STI_BANDS_HZ, estimateSti, impulseResponseMtf, rateSti, statisticalMtf, stiFromMtf } from '../src/lib/acoustics/sti.ts';
+import { fftConvolve } from './lib/dsp.ts';
 import { ROOM_WINDOW_SEC, RoomMeter } from '../src/features/room/room.ts';
 import { BAND_SNR_CALL_DB, BAND_SNR_MAX_DB } from '../src/features/room/band-snr.ts';
 import { BiquadCascade, bandpassRbj, highpassRbj, lowpassRbj, type Biquad } from '../src/lib/dsp/biquad.ts';
@@ -209,6 +211,87 @@ function bandReport(lines: string[], speakers: readonly string[]): void {
   lines.push('');
 }
 
+// --------------------------------------------------------------------------
+// 明瞭度の目安（STI）#28
+// --------------------------------------------------------------------------
+
+/**
+ * 真の STI: 部屋のインパルス応答から間接法で変調度を求め、帯域ごとの真の SNR で薄める
+ * （IEC 60268-16 の間接法。マスキングと聴こえの閾値の補正は、推定と同じく入れない）。
+ * 合成の応答は周波数によらず同じ減衰なので、応答は帯域で絞らずに使う。8k 帯は素材が 16kHz で
+ * 測れないので、推定と同じく 4k 帯の SNR を使う（この仮定そのものはここでは確かめられない）。
+ */
+function trueSti(ir: Float32Array, bands: number[], snr: number[]): number {
+  const snrAt = (hz: number) => snr[bands.indexOf(hz === 8000 ? 4000 : hz)];
+  return stiFromMtf(STI_BANDS_HZ.map((hz) => MOD_FREQS_HZ.map((f) => impulseResponseMtf(ir, SR, snrAt(hz), f))));
+}
+
+/** 統計的なモデルに真の残響時間と真の SNR を入れた値（モデルそのものの誤差を見るため） */
+function modelSti(rt: number, bands: number[], snr: number[]): number {
+  const snrAt = (hz: number) => snr[bands.indexOf(hz === 8000 ? 4000 : hz)];
+  return stiFromMtf(STI_BANDS_HZ.map((hz) => MOD_FREQS_HZ.map((f) => statisticalMtf(rt, snrAt(hz), f))));
+}
+
+const STI_NOISES: { label: string; kind: number }[] = [
+  { label: 'ピンク SNR 20dB', kind: 0 },
+  { label: '低い唸り SNR 10dB', kind: 1 },
+  { label: '高いシャー音 SNR 15dB', kind: 2 },
+];
+
+function stiReport(lines: string[], speakers: readonly string[]): void {
+  lines.push('### 明瞭度の目安（STI）');
+  lines.push('');
+  lines.push('真値は部屋のインパルス応答から間接法で求めた STI（直接音を含む）。「モデル」は統計的な部屋のモデルに');
+  lines.push('真の残響時間と真の SNR を入れた値で、直接音を数えないぶんの差だけを見る。「推定」は画面と同じく、');
+  lines.push('測った残響時間と帯域ごとの SNR から出した値（窓が埋まった後、値が出た最後の解析）。暗騒音があると残響時間は');
+  lines.push('確定値になりにくい（減衰が 20dB 落ちきる前に暗騒音に埋まる）ので、参考値の残響時間でも計算し、確定値だった件数を別に数えた。');
+  lines.push('「区分一致」は IEC 60268-16 の区分（悪い／不十分／まあまあ／良い／優秀）が真値と同じだった割合、');
+  lines.push('「高すぎ」は推定が真値より 0.05 以上高かった件数（実際より聞き取れると言う、危ない向き）。');
+  lines.push('');
+  lines.push('| 残響 | DRR | 暗騒音 | 真の STI（中央値） | モデル − 真値（中央値） | 推定 − 真値（中央値 / 最小〜最大） | 区分一致 | 高すぎ | 出せなかった | 残響時間が確定値 |');
+  lines.push('|---|---|---|---|---|---|---|---|---|---|');
+  const med = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : null);
+  for (const rt of [0.6, 1.0, 1.4, 2.0]) for (const drr of [0, -6]) for (const nz of STI_NOISES) {
+    const truths: number[] = [], modelErr: number[] = [], estErr: number[] = [];
+    let agree = 0, over = 0, missing = 0, confident = 0;
+    speakers.forEach((spk, i) => {
+      const ir = roomImpulseResponse(rt, drr, 50 + i, SR);
+      const speech = fftConvolve(lecture(spk, 100 + i), ir).subarray(0, DURATION_SEC * SR);
+      const kind = NOISE_KINDS[nz.kind];
+      const raw = kind.color(pink(speech.length, 900 + i));
+      let pn = 0;
+      for (const v of raw) pn += v * v;
+      pn /= raw.length;
+      const g = Math.sqrt(activePower(speech) / pn / Math.pow(10, kind.snr / 10));
+      const noise = raw.map((v) => v * g);
+      const mixed = speech.map((v, k) => v + noise[k]);
+      const m = new RoomMeter(SR);
+      let last: number | null = null;
+      let lastConfident = false;
+      for (let k = 0; k + CHUNK <= mixed.length; k += CHUNK) {
+        if (!m.push(mixed.subarray(k, k + CHUNK)) || m.state.windowRemainingSec > 0) continue;
+        const st = m.state;
+        if (st.rt60Sec === null) continue;
+        const v = estimateSti(st.rt60Sec, st.bands, st.bandSnrDb);
+        if (v !== null) { last = v; lastConfident = st.rt60Confident; }
+      }
+      const bands = m.state.bands;
+      const snr = bandTruth(speech, noise, bands);
+      const t = trueSti(ir, bands, snr);
+      truths.push(t);
+      modelErr.push(modelSti(rt, bands, snr) - t);
+      if (last === null) { missing++; return; }
+      estErr.push(last - t);
+      if (lastConfident) confident++;
+      if (rateSti(last) === rateSti(t)) agree++;
+      if (last - t >= 0.05) over++;
+    });
+    const n = speakers.length - missing;
+    lines.push(`| ${rt.toFixed(1)} 秒 | ${drr} dB | ${nz.label} | ${f(med(truths), 2)} | ${f(med(modelErr), 2)} | ${f(med(estErr), 2)} / ${estErr.length ? `${f(Math.min(...estErr), 2)}〜${f(Math.max(...estErr), 2)}` : '—'} | ${n ? `${agree}/${n}` : '—'} | ${over} | ${missing}/${speakers.length} | ${n ? `${confident}/${n}` : '—'} |`);
+  }
+  lines.push('');
+}
+
 function sweep(): void {
   const windows = [20, 30, 45, 60];
   console.log('調整用の話者で窓を振る（暗騒音なし）。各セル: 測れた割合 / 確定の割合 / 確定値のMAE[秒] / 確定値の最悪[秒]');
@@ -262,6 +345,7 @@ function report(): void {
     }
     lines.push('');
     bandReport(lines, speakers);
+    stiReport(lines, speakers);
   }
   writeFileSync(OUT, lines.join('\n'));
   console.log(`書き出し: ${OUT}`);
