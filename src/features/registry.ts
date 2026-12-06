@@ -14,18 +14,21 @@ import HowlingCheck from './howling/HowlingCheck.svelte';
 import VolumeCheck from './volume/VolumeCheck.svelte';
 import RoomCheck from './room/RoomCheck.svelte';
 import BalanceCheck from './balance/BalanceCheck.svelte';
+import DynamicsCheck from './dynamics/DynamicsCheck.svelte';
 
 import QualityIcon from './quality/Icon.svelte';
 import HowlingIcon from './howling/Icon.svelte';
 import VolumeIcon from './volume/Icon.svelte';
 import RoomIcon from './room/Icon.svelte';
 import BalanceIcon from './balance/Icon.svelte';
+import DynamicsIcon from './dynamics/Icon.svelte';
 
 import { T as qualityText } from './quality/i18n.ts';
 import { T as howlingText } from './howling/i18n.ts';
 import { T as volumeText } from './volume/i18n.ts';
 import { T as roomText } from './room/i18n.ts';
 import { T as balanceText } from './balance/i18n.ts';
+import { T as dynamicsText } from './dynamics/i18n.ts';
 
 /**
  * 機能の群。**何を直すための道具か**で分ける。
@@ -131,6 +134,17 @@ export const FEATURES: Feature[] = [
     // 残りの色相で、琥珀(30°)・青緑(188°)のどちらとも離れたオリーブ(69°)。
     // 緑(107°付近)は「良い」と読まれるので避けた。白地でのコントラスト 5.7
     accent: '#5E6E00',
+  },
+  {
+    id: 'dynamics',
+    path: '/dynamics',
+    text: dynamicsText,
+    component: DynamicsCheck,
+    group: 'venue',
+    icon: DynamicsIcon,
+    // 残りの色相で、紫(280°)と警告の赤(#B00020、349°)の間の赤紫(310°)。紫から 30°、
+    // 赤から 39° 離れる。緑(107°付近)は「良い」と読まれるので避けた。白地でのコントラスト 7.1
+    accent: '#8D357E',
   },
 ];
 

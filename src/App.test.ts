@@ -111,7 +111,7 @@ describe('シェル — メニュー', () => {
     mountApp();
     const names = (): (string | null)[] =>
       [...document.querySelectorAll('.tile-name')].map((el) => el.textContent);
-    await expect.poll(names).toEqual(['音質チェック', 'ボリュームチェック', 'ハウリングチェック', 'ルームチェック', 'バランスチェック']);
+    await expect.poll(names).toEqual(['音質チェック', 'ボリュームチェック', 'ハウリングチェック', 'ルームチェック', 'バランスチェック', 'ダイナミクスチェック']);
   });
 
   it('タイルは「マイク・収録」と「会場・PA」の2つの群に分かれて並ぶ', async () => {
@@ -124,7 +124,7 @@ describe('シェル — メニュー', () => {
       return section ? [...section.querySelectorAll('.tile-name')].map((el) => el.textContent) : [];
     };
     await expect.poll(() => groupOf('マイク・収録')).toEqual(['音質チェック']);
-    expect(groupOf('会場・PA')).toEqual(['ボリュームチェック', 'ハウリングチェック', 'ルームチェック', 'バランスチェック']);
+    expect(groupOf('会場・PA')).toEqual(['ボリュームチェック', 'ハウリングチェック', 'ルームチェック', 'バランスチェック', 'ダイナミクスチェック']);
     // 群の見出しは見出しとして読み上げられる（看板の h1 の下の h2）
     await expect.element(page.getByRole('heading', { name: /マイク・収録/ })).toBeVisible();
     await expect.element(page.getByRole('heading', { name: /会場・PA/ })).toBeVisible();
@@ -277,16 +277,20 @@ describe('シェル — スマホで全タイルが一画面に収まる', () =>
     }
   });
 
-  it('PCでは群ごとに1行に並び、どのタイルも同じ幅になる', async () => {
+  it('PCでは群ごとに並び（収まらなければ2段まで）、どのタイルも同じ幅になる', async () => {
     // 5枚は1行に収まらないので群の境目で段を変える。群の中で折り返していたら
     // main の幅が親に潰されている。1枚の群のタイルが横いっぱいに伸びていないことも見る
     await page.viewport(1280, 800);
     mountApp();
     const tiles = (): HTMLElement[] => [...document.querySelectorAll('a.tile')] as HTMLElement[];
     await expect.poll(() => tiles().length).toBe(FEATURES.length);
+    // 群のタイルが1行に収まらないときは折り返してよい（会場・PA は6枚）。潰れていないことを見る
+    for (const t of tiles()) {
+      expect(t.getBoundingClientRect().width, 'タイルが潰れている').toBeGreaterThanOrEqual(250);
+    }
     for (const section of document.querySelectorAll('section.group')) {
       const tops = [...section.querySelectorAll('a.tile')].map((t) => Math.round(t.getBoundingClientRect().top));
-      expect(new Set(tops).size, '群の中で折り返している').toBe(1);
+      expect(new Set(tops).size, '群の中で3段以上に折り返している').toBeLessThanOrEqual(2);
     }
     const widths = tiles().map((t) => Math.round(t.getBoundingClientRect().width));
     expect(Math.max(...widths) - Math.min(...widths), 'タイルの幅がそろっていない').toBeLessThanOrEqual(2);
