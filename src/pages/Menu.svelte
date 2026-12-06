@@ -40,8 +40,6 @@
   }
 </script>
 
-<p class="lead">{s.menuLead}</p>
-
 <div class="groups">
   {#each groups as group (group.id)}
     <section class="group" style="--count: {group.features.length}" aria-labelledby="group-{group.id}">
@@ -79,26 +77,18 @@
 </div>
 
 <style>
-  .lead {
-    font-size: 0.82rem;
-    color: var(--muted);
-    text-align: center;
-  }
-
-  /* 群を横に並べ、幅が足りなければ折り返す。群の伸び方をタイルの枚数に比例させるので、
-     PCでは 1枚の群と3枚の群が1行に収まり、4枚が同じ高さに並ぶ（折り返して歯抜けにしない）。
-     タイルの最小幅 250px は、メニューの最大幅 1100px に4枚と間隔が収まる値
-     スマホでは群ごとに折り返し、タイルは1列になる */
+  /* 群は縦に積み、群ごとに1行。5枚（1枚の群と4枚の群）は1行に収まらないので、
+     群の境目で段を変える。列はどの群も同じ幅の格子（auto-fill）で切るので、
+     1枚しか無い群のタイルが横いっぱいに伸びず、4枚の群の1列ぶんの幅にそろう。
+     最小幅 250px はメニューの最大幅 1100px に4列と間隔が収まる値。
+     スマホでは1列になる */
   .groups {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.9rem 0.7rem;
+    flex-direction: column;
+    gap: 0.8rem;
   }
 
-  .group {
-    flex: var(--count) 1 calc(var(--count) * 250px + (var(--count) - 1) * 0.7rem);
-    min-inline-size: 0;
-  }
+  .group { min-inline-size: 0; }
 
   /* 見出しは小さく。読まなくても撃ち分けられる、が先に立つ */
   .group-title {
@@ -106,7 +96,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 0.15rem 0.5rem;
-    margin-block-end: 0.4rem;
+    margin-block-end: 0.35rem;
     font-size: 0.78rem;
     font-weight: 800;
     letter-spacing: 0.04em;
@@ -123,16 +113,17 @@
   .tiles {
     list-style: none;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-    gap: 0.7rem;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 0.55rem 0.7rem;
   }
 
   .tile {
     display: flex;
     align-items: center;
-    gap: 0.9rem;
+    gap: 0.8rem;
     block-size: 100%;
-    padding: 1rem;
+    /* 5枚を 375×667 の一画面に収めるための詰め方。指の的の高さ(64px)は割らない */
+    padding: 0.7rem 0.9rem;
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--tk-radius);
@@ -161,10 +152,10 @@
      ——この道具は照明の暗い会場や逆光の窓際で開かれる */
   .chip {
     flex: 0 0 auto;
-    inline-size: 56px;
-    block-size: 56px;
-    padding: 12px;
-    border-radius: 14px;
+    inline-size: 48px;
+    block-size: 48px;
+    padding: 10px;
+    border-radius: 12px;
     background: var(--tile-accent);
     color: var(--on-feature);
     display: flex;

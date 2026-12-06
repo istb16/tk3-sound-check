@@ -111,7 +111,7 @@ describe('シェル — メニュー', () => {
     mountApp();
     const names = (): (string | null)[] =>
       [...document.querySelectorAll('.tile-name')].map((el) => el.textContent);
-    await expect.poll(names).toEqual(['音質チェック', 'ボリュームチェック', 'ハウリングチェック', 'ルームチェック']);
+    await expect.poll(names).toEqual(['音質チェック', 'ボリュームチェック', 'ハウリングチェック', 'ルームチェック', 'バランスチェック']);
   });
 
   it('タイルは「マイク・収録」と「会場・PA」の2つの群に分かれて並ぶ', async () => {
@@ -124,7 +124,7 @@ describe('シェル — メニュー', () => {
       return section ? [...section.querySelectorAll('.tile-name')].map((el) => el.textContent) : [];
     };
     await expect.poll(() => groupOf('マイク・収録')).toEqual(['音質チェック']);
-    expect(groupOf('会場・PA')).toEqual(['ボリュームチェック', 'ハウリングチェック', 'ルームチェック']);
+    expect(groupOf('会場・PA')).toEqual(['ボリュームチェック', 'ハウリングチェック', 'ルームチェック', 'バランスチェック']);
     // 群の見出しは見出しとして読み上げられる（看板の h1 の下の h2）
     await expect.element(page.getByRole('heading', { name: /マイク・収録/ })).toBeVisible();
     await expect.element(page.getByRole('heading', { name: /会場・PA/ })).toBeVisible();
@@ -249,6 +249,17 @@ describe('シェル — スマホで全タイルが一画面に収まる', () =>
     ).toBeLessThanOrEqual(H);
   });
 
+  it('英語でも最後のタイルの下端が画面内にある（説明が長くなりがち）', async () => {
+    localStorage.setItem('aqc-lang', 'en');
+    await page.viewport(W, H);
+    mountApp();
+    const tiles = (): HTMLElement[] => [...document.querySelectorAll('a.tile')] as HTMLElement[];
+    await expect.poll(() => tiles().length).toBe(FEATURES.length);
+    await expect.poll(() => document.querySelector('.tile-name')?.textContent).toBe('Audio Quality Check');
+    const last = tiles()[tiles().length - 1].getBoundingClientRect();
+    expect(last.bottom, `最後のタイルの下端が ${last.bottom.toFixed(0)}px（画面は ${H}px）`).toBeLessThanOrEqual(H);
+  });
+
   it('横スクロールが出ない', async () => {
     await page.viewport(W, H);
     mountApp();
@@ -266,15 +277,19 @@ describe('シェル — スマホで全タイルが一画面に収まる', () =>
     }
   });
 
-  it('PCでは全タイルが1行に並ぶ（折り返して歯抜けにしない）', async () => {
-    // 1枚の群と3枚の群は、折り返すと群ごとに段がずれる。幅が親に潰されていると
-    // 折り返すので、ここが崩れたら main の幅が壊れている
+  it('PCでは群ごとに1行に並び、どのタイルも同じ幅になる', async () => {
+    // 5枚は1行に収まらないので群の境目で段を変える。群の中で折り返していたら
+    // main の幅が親に潰されている。1枚の群のタイルが横いっぱいに伸びていないことも見る
     await page.viewport(1280, 800);
     mountApp();
     const tiles = (): HTMLElement[] => [...document.querySelectorAll('a.tile')] as HTMLElement[];
     await expect.poll(() => tiles().length).toBe(FEATURES.length);
-    const tops = tiles().map((t) => Math.round(t.getBoundingClientRect().top));
-    expect(new Set(tops).size, '全タイルが同じ行に並んでいない').toBe(1);
+    for (const section of document.querySelectorAll('section.group')) {
+      const tops = [...section.querySelectorAll('a.tile')].map((t) => Math.round(t.getBoundingClientRect().top));
+      expect(new Set(tops).size, '群の中で折り返している').toBe(1);
+    }
+    const widths = tiles().map((t) => Math.round(t.getBoundingClientRect().width));
+    expect(Math.max(...widths) - Math.min(...widths), 'タイルの幅がそろっていない').toBeLessThanOrEqual(2);
   });
 
   it('スマホでは1列に並ぶ（横に潰れない）', async () => {
@@ -382,6 +397,16 @@ describe('シェル — 各機能への入口', () => {
 
     await expect.element(page.getByText('残響時間（RT60）')).toBeVisible();
     await expect.element(page.getByText('声と暗騒音の比（SNR）')).toBeVisible();
+  });
+
+  it('/balance はバランスチェック本体を出す', async () => {
+    vi.mocked(startMonitor).mockResolvedValue({
+      stop: vi.fn(), sampleRate: 48000, deviceLabel: 'テスト用マイク', autoGainControl: false,
+    });
+    router.path = '/balance';
+    mountApp();
+
+    await expect.element(page.getByText('1. ステージ近くで基準を取る')).toBeVisible();
   });
 });
 

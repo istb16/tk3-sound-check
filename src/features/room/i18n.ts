@@ -117,7 +117,7 @@ export const T: Record<Lang, RoomText> = {
   en: {
     ...MONITOR.en,
     name:    'Room Check',
-    summary: 'Measure how long the room rings and how loud the voice is over the noise.',
+    summary: 'How long the room rings, and how loud the voice is over the noise.',
     note:
       'It listens to the voice playing in the room (the PA) from the audience seats and reports ' +
       'the reverberation time and the voice-to-background-noise ratio (SNR). ' +
