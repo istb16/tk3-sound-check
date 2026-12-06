@@ -20,7 +20,7 @@
     VolumeMeter, barRatio, FLOOR_DB, ACTIVE_WINDOW_SEC,
     BAND_MISMATCH_DB, NEAR_CLIP_WARN_SEC, COARSE_BAND_DB,
     type BlockedBy, type HeldReading, type MeterState, type Reference,
-    type PlaceReading, type Trend, trendBaseline,
+    type PlaceReading, type Trend, trendBaseline, trendComparable,
   } from './level.ts';
   import {
     REFERENCE_TOUCH_INTERVAL_MS,
@@ -435,10 +435,8 @@
   /** 推移の図。縦は 0 の線から ±TREND_RANGE_DB */
   const TREND_RANGE_DB = 9;
   const trendBase = $derived(trendBaseline(trend.points));
-  /** 古いほう半分に点が5つ以上あって、初めて「30〜60秒前と比べて」と言える */
-  const trendComparable = $derived(
-    trend.points.slice(0, Math.floor(trend.points.length / 2)).filter((v) => v !== null).length >= 5,
-  );
+  /** 30秒以上前の点が揃って、初めて「30〜60秒前と比べて」と言える（trendComparable） */
+  const comparable = $derived(trendComparable(trend.points));
   const trendLast = $derived.by(() => {
     const p = trend.points[trend.points.length - 1];
     return p === null || p === undefined || trendBase === null ? null : p - trendBase;
@@ -637,7 +635,7 @@
           {#if trendPath}<path d={trendPath} class="trend-line" />{/if}
         </svg>
         <div class="trend-axis" aria-hidden="true"><span>{t.trendAgo}</span><span>{t.trendNow}</span></div>
-        {#if trendComparable && trendLast !== null}
+        {#if comparable && trendLast !== null}
           <p class="trend-read" role="status">
             {Math.abs(trendLast) > trend.bandDb ? t.trendChanged(formatSigned(Math.round(trendLast * 2) / 2)) : t.trendSteady}
           </p>

@@ -3,7 +3,7 @@ import {
   VolumeMeter, barRatio,
   FLOOR_DB, FRAME_MS, ACTIVE_WINDOW_SEC, ACTIVE_MAX_SPAN_SEC, CLIP_WINDOW_SEC,
   NEAR_CLIP_WARN_SEC, SHAPE_DISTANCE_DB, COARSE_BAND_DB,
-  segmentSpreadDb, TREND_POINTS, trendBaseline, type MeterState,
+  segmentSpreadDb, TREND_POINTS, trendBaseline, trendComparable, type MeterState,
 } from './level.ts';
 import { addImpulses, pinkNoise, silence, sine, swayingTalk } from '../../test-support/signals.ts';
 import { atRms, loadCorpusFile } from '../../test-support/corpus.ts';
@@ -841,7 +841,7 @@ describe('VolumeMeter — 推移（基準なしで読める表示）', () => {
     expect(t.points.filter((p) => p !== null).length).toBeGreaterThan(TREND_POINTS * 0.8);
   });
 
-  it('大きさが変わっていない話し声では、点の9割以上が帯の中に入る（0 の線は古いほう半分の中央値）', () => {
+  it('大きさが変わっていない話し声では、点の9割以上が帯の中に入る（0 の線は30秒以上前の点の中央値）', () => {
     const m = new VolumeMeter(R);
     feed(m, swayingTalk(90, R, 2));
     const { points, bandDb } = m.state.trend;
@@ -876,5 +876,24 @@ describe('VolumeMeter — 推移（基準なしで読める表示）', () => {
     const m = new VolumeMeter(R);
     feed(m, sine(1000, 40, 0.2, R));
     expect(m.state.trend.bandDb).toBeLessThan(0.2);
+  });
+});
+
+describe('VolumeMeter — 推移の「30〜60秒前」', () => {
+  const R = 16000;
+  const feed = (m: VolumeMeter, x: Float32Array) => { for (let i = 0; i < x.length; i += R / 10) m.push(x.subarray(i, i + R / 10)); };
+
+  it('30秒以上前の点が揃うまでは比べない（開いて40秒の時点で 20〜40秒前を「30〜60秒前」と言わない）', () => {
+    const m = new VolumeMeter(R);
+    feed(m, sine(1000, 40, 0.2, R));
+    // 窓が埋まる 10 秒後から点が打たれるので、40 秒で点は約 30 個。30秒以上前の点はまだ無い
+    expect(trendComparable(m.state.trend.points)).toBe(false);
+    feed(m, sine(1000, 20, 0.2, R));
+    expect(trendComparable(m.state.trend.points)).toBe(true);
+  });
+
+  it('0 の線は 30秒以上前の点だけで決まる', () => {
+    const pts: (number | null)[] = [...Array(30).fill(-20), ...Array(30).fill(-10)];
+    expect(trendBaseline(pts)).toBe(-20);
   });
 });
