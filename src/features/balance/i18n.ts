@@ -47,6 +47,7 @@ export type BalanceText = MonitorText & {
   standardWithin: (db: string) => string;
 
   passiveNote: string;
+  aboutLabel: string;
 };
 
 export const T: Record<Lang, BalanceText> = {
@@ -109,6 +110,7 @@ export const T: Record<Lang, BalanceText> = {
     standardWithin: (db) => `250〜4k帯は標準の形から ±${db} dB 以内です。`,
 
     passiveNote: 'このツールは音を出しません。聞いているだけです。',
+    aboutLabel: 'この数字について',
     errorFailed: (msg) => `測定を開始できませんでした: ${msg}`,
   },
 
@@ -171,6 +173,7 @@ export const T: Record<Lang, BalanceText> = {
     standardWithin: (db) => `The 250–4k bands are within ±${db} dB of the typical shape.`,
 
     passiveNote: 'This tool never plays sound. It only listens.',
+    aboutLabel: 'About these numbers',
     errorFailed: (msg) => `Could not start measuring: ${msg}`,
   },
 };

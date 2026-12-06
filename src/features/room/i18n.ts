@@ -18,6 +18,11 @@ export type RoomText = MonitorText & {
   reverbRating: Record<ReverbRating, string>;
   /** 減衰を拾えず、値が出ていない */
   reverbUnmeasured: string;
+  /** 値が出ていない欄の短い断り（長い説明は「この数字について」へ） */
+  notYet: string;
+  /** 参考値の短い断り */
+  tentativeShort: string;
+  aboutLabel: string;
   /** 値は出ているが根拠が薄い（減衰の件数・落差が足りない） */
   reverbTentative: string;
   /** 目安の残響時間と、その出典 */
@@ -79,6 +84,9 @@ export const T: Record<Lang, RoomText> = {
       'long':     '響きが長め',
       'too-long': '響きすぎ',
     },
+    notYet: 'まだ測れていません',
+    tentativeShort: '参考値（根拠が足りません）',
+    aboutLabel: 'この数字について',
     reverbUnmeasured:
       'まだ測れていません。声が途切れたあとの響きの減り方から測るので、' +
       '話の区切りがいくつか必要です。',
@@ -167,6 +175,9 @@ export const T: Record<Lang, RoomText> = {
       'long':     'Rings long',
       'too-long': 'Rings too long',
     },
+    notYet: 'Not measured yet',
+    tentativeShort: 'Provisional (thin evidence)',
+    aboutLabel: 'About these numbers',
     reverbUnmeasured:
       'Not measured yet. It is read from how the sound dies away after the voice stops, ' +
       'so it needs a few pauses in the talk.',

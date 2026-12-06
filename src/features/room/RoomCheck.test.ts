@@ -107,7 +107,9 @@ describe('ルームチェック', () => {
     // 暗騒音が声の 20dB 下より大きいと、減衰が 20dB 落ちきる前に床に沈む
     await startListening();
     feedAll(decayingTalk(ROOM_WINDOW_SEC + 4, SR, 1.6, 3, { snrDb: 24 }));
-    await expect.element(page.getByText(/参考値。響きが減りきる前に/)).toBeVisible();
+    // 主表示は短く「参考値」と言い、理由は畳んだ注記に残す（#29）
+    await expect.element(page.getByText('参考値（根拠が足りません）')).toBeVisible();
+    await expect.element(page.getByText(/参考値。響きが減りきる前に/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('スピーカーを客席に向け');
   });
 

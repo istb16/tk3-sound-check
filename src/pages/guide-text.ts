@@ -92,7 +92,7 @@ export const GUIDE: Record<Lang, GuideText> = {
       },
       howling: {
         when: ['ハウリングが起きた後、どの周波数かを知りたい'],
-        steps: ['「測定を開始」を押して置いておく', '鳴いたら画面の周波数とバンド名を読み、EQ でその帯域を削る'],
+        steps: ['開いたら聞き始めるので、そのまま置いておく', '鳴いたら画面の周波数とバンド名を読み、EQ でその帯域を削る'],
         read: ['「4k帯」はグライコのつまみ、「3.20 kHz」はパラメトリック EQ の数値', '同じ周波数が繰り返すなら、回数としてまとめて出る'],
         cannot: ['鳴く前の予兆（鳴きかけ）の判定', '0.3 秒より短い鳴き'],
       },
@@ -174,7 +174,7 @@ export const GUIDE: Record<Lang, GuideText> = {
       },
       howling: {
         when: ['After feedback rang, you want to know at which frequency'],
-        steps: ['Press "Start listening" and leave it running', 'When it rings, read the frequency and band and cut that band with the EQ'],
+        steps: ['It starts listening when opened; just leave it running', 'When it rings, read the frequency and band and cut that band with the EQ'],
         read: ['"4k band" is the graphic EQ fader; "3.20 kHz" is the parametric EQ value', 'A frequency that repeats is grouped with a count'],
         cannot: ['Predicting feedback before it rings', 'Rings shorter than 0.3 s'],
       },

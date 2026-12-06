@@ -52,6 +52,7 @@ export type DynamicsText = MonitorText & {
 
   roomNote: string;
   passiveNote: string;
+  aboutLabel: string;
 };
 
 export const T: Record<Lang, DynamicsText> = {
@@ -113,6 +114,7 @@ export const T: Record<Lang, DynamicsText> = {
       '客席で拾った音には残響と暗騒音が混ざります。合成した響くホール（残響1.6秒・SNR 15dB）でも、' +
       '区間の差・揺れ・山の高さは ±1 LU 以内で読めました。ピークと閾値の目安は 1 dB ほど低く出ます。',
     passiveNote: 'このツールは音を出しません。聞いているだけです。',
+    aboutLabel: 'この数字について',
     errorFailed: (msg) => `測定を開始できませんでした: ${msg}`,
   },
 
@@ -176,6 +178,7 @@ export const T: Record<Lang, DynamicsText> = {
       '(1.6 s, SNR 15 dB), section differences, range and peak height read within ±1 LU. The peak and the threshold ' +
       'guide read about 1 dB low.',
     passiveNote: 'This tool never plays sound. It only listens.',
+    aboutLabel: 'About these numbers',
     errorFailed: (msg) => `Could not start measuring: ${msg}`,
   },
 };

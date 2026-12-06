@@ -63,24 +63,27 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('ハウリングチェック — 開始前', () => {
-  it('何をする機能かを説明したうえで開始ボタンを出す', async () => {
-    mountApp();
-    await expect.element(page.getByText(/3\.2kHzか4\.5kHzかは/)).toBeVisible();
-    await expect.element(page.getByRole('button', { name: '測定を開始' })).toBeVisible();
-  });
-
-  it('音を出さないことと、予兆を出さないことを開始前に断る', async () => {
-    // 能動プローブをしないこと、なきかけを判定しないことは、この道具の輪郭そのもの
-    mountApp();
-    await expect.element(page.getByText(/このツール自身は音を出しません/)).toBeVisible();
-    await expect.element(page.getByText(/鳴きかけの予兆も出しません/)).toBeVisible();
-  });
-
-  it('開始するまでマイクを開かない', async () => {
+describe('ハウリングチェック — 開いたとき', () => {
+  it('開いたらそのまま聞き始める（開始ボタンを押させない、#29）', async () => {
     mockMonitorOk();
     mountApp();
-    expect(vi.mocked(startMonitor)).not.toHaveBeenCalled();
+    await expect.poll(() => feed).not.toBeNull();
+    await expect.element(page.getByText('測定中')).toBeVisible();
+    expect(vi.mocked(startMonitor)).toHaveBeenCalledTimes(1);
+  });
+
+  it('何をする機能か・音を出さないこと・予兆を出さないことは、畳んだ注記に残す', async () => {
+    // 能動プローブをしないこと、なきかけを判定しないことは、この道具の輪郭そのもの。
+    // 消さずに「この数字について」へ移した
+    mockMonitorOk();
+    mountApp();
+    await expect.poll(() => feed).not.toBeNull();
+    await expect.element(page.getByText('測定中')).toBeVisible();
+    const about = document.querySelector('details.about');
+    expect(about).not.toBeNull();
+    expect(about!.textContent).toMatch(/3\.2kHzか4\.5kHzかは/);
+    expect(about!.textContent).toMatch(/このツール自身は音を出しません/);
+    expect(about!.textContent).toMatch(/鳴きかけの予兆も出しません/);
   });
 });
 
@@ -88,16 +91,17 @@ describe('ハウリングチェック — 待っている間', () => {
   it('開始すると測定中の画面になり、測っているマイク名が出る', async () => {
     mockMonitorOk('USB Audio CODEC');
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     await expect.element(page.getByText('測定中')).toBeVisible();
-    await expect.element(page.getByText(/USB Audio CODEC/)).toBeVisible();
+    // 機器名は畳んだ注記の中に残す（#29）
+    await expect.element(page.getByText(/USB Audio CODEC/)).toBeInTheDocument();
   });
 
   it('突出したピークが無い間は「聞いています」のまま', async () => {
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     feedAll(noise(1.5, 1));
     await expect.poll(statusText).toBe('聞いています');
@@ -108,7 +112,7 @@ describe('ハウリングチェック — 待っている間', () => {
     // 空欄と「まだ出ていない」は違う。空欄は壊れているようにも見える
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     feedAll(noise(1, 2));
     await expect.element(page.getByText(/まだ捕まえていません/)).toBeVisible();
@@ -121,7 +125,7 @@ describe('ハウリングチェック — 鳴いているとき', () => {
     // パラメトリックEQがあるなら数値が効く
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     feedAll(addTone(noise(2, 3), SR, 3200, 0.12, { startSec: 0.3 }));
 
@@ -135,7 +139,7 @@ describe('ハウリングチェック — 鳴いているとき', () => {
     // 画面を開いた理由そのものが消える
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     const d = pinkNoise(SR * 5, 0.03, 4);
     addTone(d, SR, 3200, 0.12, { startSec: 0.5, durationSec: 0.8 });
@@ -152,7 +156,7 @@ describe('ハウリングチェック — 鳴いているとき', () => {
   it('同じ周波数で繰り返し鳴いたら回数で示す', async () => {
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     const d = pinkNoise(SR * 6, 0.03, 5);
     addTone(d, SR, 3200, 0.12, { startSec: 0.5, durationSec: 0.6 });
@@ -173,7 +177,7 @@ describe('ハウリングチェック — 測れていないときに黙らな�
     // 「静かに間違える」経路。黙る代わりに申告する
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     feedAll(clipHard(addTone(noise(1.5, 6, 0.05), SR, 3200, 1.6, { startSec: 0.2 })));
     await expect.element(page.getByText(/入力が割れています/)).toBeVisible();
@@ -184,7 +188,7 @@ describe('ハウリングチェック — 測れていないときに黙らな�
     // この道具の最悪の壊れ方
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     feedAll(noise(0.5, 7));
     await expect.element(page.getByText('計測が止まりました')).toBeVisible();
@@ -199,7 +203,7 @@ describe('ハウリングチェック — 測れていないときに黙らな�
     // 固まったまま残るのが最も避けたい誤読なので、経過時間だけは捨てる
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     const d = pinkNoise(SR * 4, 0.03, 71);
     addTone(d, SR, 3200, 0.12, { startSec: 0.5, durationSec: 0.8 });
@@ -216,7 +220,7 @@ describe('ハウリングチェック — 測れていないときに黙らな�
     // 記録を残す動機そのものが果たされない
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     // 鳴りっぱなしのまま供給を止める
     feedAll(addTone(noise(2, 74), SR, 3200, 0.12, { startSec: 0.4 }));
@@ -230,7 +234,7 @@ describe('ハウリングチェック — 測れていないときに黙らな�
   it('再開するとマイクを開き直して測り直す', async () => {
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
     feedAll(noise(0.5, 72));
     await expect.element(page.getByText('計測が止まりました')).toBeVisible();
 
@@ -244,7 +248,7 @@ describe('ハウリングチェック — 測れていないときに黙らな�
   it('中断からそのまま停止できる', async () => {
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
     feedAll(noise(0.5, 73));
     await expect.element(page.getByText('計測が止まりました')).toBeVisible();
 
@@ -257,7 +261,7 @@ describe('ハウリングチェック — マイクの後始末', () => {
   it('停止するとマイクを閉じ、履歴も残さない', async () => {
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     const d = pinkNoise(SR * 3, 0.03, 8);
     addTone(d, SR, 3200, 0.12, { startSec: 0.5, durationSec: 0.8 });
@@ -276,7 +280,7 @@ describe('ハウリングチェック — マイクの後始末', () => {
     // 録音インジケータが点いたままになるのは事故
     mockMonitorOk();
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
+    await expect.poll(() => feed).not.toBeNull();
     await expect.element(page.getByText('測定中')).toBeVisible();
 
     unmount(app!);
@@ -289,7 +293,6 @@ describe('ハウリングチェック — マイクの後始末', () => {
       Object.assign(new Error('denied'), { name: 'NotAllowedError' }),
     );
     mountApp();
-    await page.getByRole('button', { name: '測定を開始' }).click();
 
     await expect.element(page.getByText(/マイクへのアクセスが拒否されました/)).toBeVisible();
     await expect.element(page.getByRole('button', { name: 'もう一度試す' })).toBeVisible();
@@ -300,7 +303,7 @@ describe('ハウリングチェック — 言語', () => {
   it('EN でも同じ判定が英語で出る', async () => {
     mockMonitorOk();
     mountApp('en');
-    await page.getByRole('button', { name: 'Start listening' }).click();
+    await expect.poll(() => feed).not.toBeNull();
 
     feedAll(addTone(noise(2, 9), SR, 3200, 0.12, { startSec: 0.3 }));
     await expect.poll(statusText).toBe('Ringing');

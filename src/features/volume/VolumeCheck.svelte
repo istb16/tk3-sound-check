@@ -600,7 +600,7 @@
       <!-- 主要なボタンは主役の数字のすぐ下に置く。スマホで最初の画面に入れるため（#29）。
            以前は注記の下（画面の一番下、375×667 で 805px）にあり、スクロールしないと押せなかった -->
       {#if reference === null}
-        <div class="actions primary-actions">
+        <div class="primary-actions">
           <!-- 基準は押した時点から先の声10秒ぶんで測るので、窓が満たされるのを待つ
                必要が無い。測っている最中の押し直しだけ塞ぐ（残り秒数が巻き戻るだけ） -->
           <button class="btn-primary" onclick={setReference} disabled={capturingRef}>
@@ -613,7 +613,7 @@
         {#if capturingPlace}
           <p class="place-capturing" role="status">{t.placeCapturing(placeRemainingSec.toFixed(0))}</p>
         {/if}
-        <div class="actions place-actions">
+        <div class="place-actions">
           {#if capturingPlace}
             <button class="btn-quiet" onclick={cancelPlace}>{t.cancelPlaceBtn}</button>
           {:else}
@@ -622,7 +622,7 @@
             </button>
           {/if}
         </div>
-        <div class="actions primary-actions secondary">
+        <div class="primary-actions secondary">
           <button class="btn-quiet" onclick={clearReference}>{t.clearReferenceBtn}</button>
           <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
         </div>
@@ -914,6 +914,11 @@
     text-align: left;
   }
 
+  .place-actions { margin-top: 0.9rem; }
+  .place-actions > * { margin-top: 0; }
+  .primary-actions.secondary { margin-top: 0.5rem; }
+  .primary-actions.secondary > :first-child { flex: 1; }
+
   .actions {
     margin-top: 1.1rem;
     display: flex;
@@ -921,32 +926,4 @@
     gap: 0.6rem;
   }
 
-  /* 主役の数字のすぐ下の操作。横に並べて高さを取らない（停止は控えめに） */
-  .primary-actions {
-    margin-top: 0.9rem;
-    flex-direction: row;
-  }
-  /* .btn-primary は上に余白を持つ（単独で置く前提）。並べるときは揃える */
-  .primary-actions > *, .place-actions > * { margin-top: 0; }
-  .primary-actions > :first-child { flex: 2; }
-  .primary-actions .stop { flex: 1; }
-  .place-actions { margin-top: 0.9rem; }
-  .primary-actions.secondary { margin-top: 0.5rem; }
-  .primary-actions.secondary > :first-child { flex: 1; }
-
-  .about {
-    margin-top: 1.2rem;
-    padding-top: 0.8rem;
-    border-top: 1px solid var(--line);
-    text-align: left;
-  }
-  .about summary {
-    cursor: pointer;
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--muted);
-    min-block-size: 32px;
-    display: flex;
-    align-items: center;
-  }
 </style>

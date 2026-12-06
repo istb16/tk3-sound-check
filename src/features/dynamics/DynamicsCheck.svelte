@@ -149,6 +149,15 @@
 
       <section class="current">
         <p class="section-title">{t.currentSection(current.n)}</p>
+        <p class="voice" class:on={speaking}>
+          {speaking ? t.speaking : t.waitingVoice}
+        </p>
+        <!-- 主要な操作は区間の見出しのすぐ下に置く（#29）。以前は各数値の説明の下で、
+             375×667 で「区切る」が 1049px、停止が 1297px だった -->
+        <div class="primary-actions">
+          <button class="btn-primary" onclick={split}>{t.splitBtn}</button>
+          <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
+        </div>
         {#if !current.ready}
           <p class="need" role="status">{t.needMore(MIN_SECTION_SEC - current.speechSec)}</p>
         {:else}
@@ -156,17 +165,14 @@
             <div class="stat">
               <dt>{t.lraLabel}</dt>
               <dd class="stat-val">{r1(current.lra ?? 0)} LU</dd>
-              <dd class="stat-hint">{t.lraHint}</dd>
             </div>
             <div class="stat">
               <dt>{t.swellLabel}</dt>
               <dd class="stat-val">{r1(current.swell ?? 0)} LU</dd>
-              <dd class="stat-hint">{t.swellHint}</dd>
             </div>
             <div class="stat">
               <dt>{t.peakLabel}</dt>
               <dd class="stat-val">{t.peakValue(r1(current.peakAbove ?? 0))}</dd>
-              <dd class="stat-hint">{t.peakHint}</dd>
             </div>
             {#if current.thresholdAbove}
               <div class="stat">
@@ -174,33 +180,10 @@
                 {#each THRESHOLD_SHARES as share, i (share)}
                   <dd class="stat-line">{t.thresholdLine(Math.round(share * 100), r1(current.thresholdAbove[i]))}</dd>
                 {/each}
-                <dd class="stat-hint">{t.thresholdHint}</dd>
               </div>
             {/if}
           </dl>
-
-          {#if current.histogram}
-            <p class="section-label">{t.histLabel}</p>
-            <div class="hist" aria-hidden="true">
-              {#each histBars(current) as b (b.lu)}
-                <div class="hist-bar" class:zero={b.lu === 0} style:height="{b.h * 100}%"></div>
-              {/each}
-              {#if current.thresholdAbove}
-                {#each current.thresholdAbove as th, i (i)}
-                  <div class="hist-mark" style:left="{histX(th) * 100}%"></div>
-                {/each}
-              {/if}
-            </div>
-            <div class="hist-axis" aria-hidden="true">
-              <span>{HIST_LO}</span><span>0</span><span>+{HIST_HI}</span>
-            </div>
-          {/if}
         {/if}
-        <p class="voice" class:on={speaking}>
-          {speaking ? t.speaking : t.waitingVoice}
-        </p>
-        <button class="btn-primary split" onclick={split}>{t.splitBtn}</button>
-        <p class="passive">{t.splitHint}</p>
       </section>
 
       {#if readout.sections.length > 1}
@@ -242,18 +225,40 @@
                   : t.swellSame(swellCompare.n, swellCompare.prev, r1(Math.abs(swellCompare.d)), SWELL_DIFF_LU.toFixed(1))}
             </p>
           {/if}
-          <p class="passive">{t.lraNote(LRA_DIFF_LU.toFixed(0))}</p>
           <button class="btn-quiet small" onclick={reset}>{t.resetBtn}</button>
         </section>
       {/if}
 
-      <p class="passive">{t.roomNote}</p>
-      <p class="device">{t.deviceLabel}: {session.deviceLabel || t.deviceUnknown}</p>
-      <p class="passive">{t.passiveNote}</p>
-    </div>
+      {#if current.ready && current.histogram}
+            <p class="section-label">{t.histLabel}</p>
+            <div class="hist" aria-hidden="true">
+              {#each histBars(current) as b (b.lu)}
+                <div class="hist-bar" class:zero={b.lu === 0} style:height="{b.h * 100}%"></div>
+              {/each}
+              {#if current.thresholdAbove}
+                {#each current.thresholdAbove as th, i (i)}
+                  <div class="hist-mark" style:left="{histX(th) * 100}%"></div>
+                {/each}
+              {/if}
+            </div>
+            <div class="hist-axis" aria-hidden="true">
+              <span>{HIST_LO}</span><span>0</span><span>+{HIST_HI}</span>
+            </div>
+      {/if}
 
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
+      <!-- 注記はここに畳む。消さずに移す（#29） -->
+      <details class="about">
+        <summary>{t.aboutLabel}</summary>
+        <p class="passive">{t.splitHint}</p>
+        <p class="passive"><strong>{t.lraLabel}</strong>: {t.lraHint}</p>
+        <p class="passive"><strong>{t.swellLabel}</strong>: {t.swellHint}</p>
+        <p class="passive"><strong>{t.peakLabel}</strong>: {t.peakHint}</p>
+        <p class="passive"><strong>{t.thresholdLabel}</strong>: {t.thresholdHint}</p>
+        <p class="passive">{t.lraNote(LRA_DIFF_LU.toFixed(0))}</p>
+        <p class="passive">{t.roomNote}</p>
+        <p class="passive">{t.passiveNote}</p>
+        <p class="device">{t.deviceLabel}: {session.deviceLabel || t.deviceUnknown}</p>
+      </details>
     </div>
   </div>
 {/if}
@@ -278,7 +283,8 @@
     color: var(--ink);
   }
 
-  .stats { margin-top: 0.4rem; }
+  .stats { margin-top: 0.6rem; display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.8rem; }
+  .stats .stat:last-child:nth-child(odd), .stats .stat:has(.stat-line) { grid-column: 1 / -1; }
   .stat { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
   .stat dt { font-size: 0.72rem; font-weight: 700; color: var(--muted); }
   .stat-val {
@@ -289,7 +295,6 @@
     color: var(--ink);
   }
   .stat-line { margin-top: 0.15rem; font-size: 0.85rem; font-weight: 700; color: var(--ink); }
-  .stat-hint { margin-top: 0.2rem; font-size: 0.68rem; line-height: 1.5; color: var(--muted); }
 
   .section-label {
     margin-top: 1.1rem;
@@ -328,7 +333,6 @@
 
   .voice { margin-top: 0.6rem; font-size: 0.75rem; color: var(--muted); }
   .voice.on { color: var(--accent); font-weight: 700; }
-  .split { margin-top: 0.6rem; }
 
   .sec-table {
     margin-top: 0.4rem;

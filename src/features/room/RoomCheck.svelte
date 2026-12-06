@@ -136,56 +136,72 @@
         <p class="hint left">{t.filling(readout.windowRemainingSec)}</p>
       {/if}
 
-      <!-- 残響時間 -->
-      <section class="metric" aria-labelledby="room-reverb">
-        <p class="section-label" id="room-reverb">{t.reverbLabel}</p>
-        {#if readout.rt60Sec === null}
-          <p class="hint left">{t.reverbUnmeasured}</p>
-        {:else}
-          <p class="big" class:tentative={reverbTentative}>
-            {t.seconds(readout.rt60Sec)}<span class="unit">{lang === 'ja' ? '秒' : 's'}</span>
-          </p>
-          {#if reverbTentative}
-            <p class="hint left">{t.reverbTentative}</p>
-          {:else if reverbRating}
-            <p class="rating" data-rating={reverbRating}>{t.reverbRating[reverbRating]}</p>
+      <!-- 主役の2つの数字は横に並べる。スマホで最初の画面に入れるため（#29）。
+           以前は縦に並べ、それぞれの下に説明を毎回出していたので、停止が 375×667 で 1298px にあった -->
+      <div class="metric-row">
+        <section class="metric" aria-labelledby="room-reverb">
+          <p class="section-label" id="room-reverb">{t.reverbLabel}</p>
+          {#if readout.rt60Sec === null}
+            <p class="not-yet">{t.notYet}</p>
+          {:else}
+            <p class="big" class:tentative={reverbTentative}>
+              {t.seconds(readout.rt60Sec)}<span class="unit">{lang === 'ja' ? '秒' : 's'}</span>
+            </p>
+            {#if reverbTentative}
+              <p class="not-yet">{t.tentativeShort}</p>
+            {:else if reverbRating}
+              <p class="rating" data-rating={reverbRating}>{t.reverbRating[reverbRating]}</p>
+            {/if}
           {/if}
-        {/if}
-        <p class="target">{t.reverbTarget(target.toFixed(1), t.sizes[size])}</p>
+        </section>
 
-        <div class="sizes" role="radiogroup" aria-label={t.sizeLabel}>
-          {#each SIZES as s (s)}
-            <button
-              class="size"
-              role="radio"
-              aria-checked={size === s}
-              class:active={size === s}
-              onclick={() => chooseSize(s)}
-            >{t.sizes[s]}</button>
-          {/each}
-        </div>
-      </section>
-
-      <!-- 声と暗騒音の比 -->
-      <section class="metric" aria-labelledby="room-snr">
-        <p class="section-label" id="room-snr">{t.snrLabel}</p>
-        {#if readout.snrDb === null}
-          <p class="hint left">{t.snrUnmeasured}</p>
-        {:else}
-          <p class="big" class:tentative={snrTentative}>
-            {Math.round(readout.snrDb)}<span class="unit">dB</span>
-          </p>
-          {#if !snrTentative && snrRating}
-            <p class="rating" data-rating={snrRating}>{t.snrRating[snrRating]}</p>
+        <section class="metric" aria-labelledby="room-snr">
+          <p class="section-label" id="room-snr">{t.snrLabel}</p>
+          {#if readout.snrDb === null}
+            <p class="not-yet">{t.notYet}</p>
+          {:else}
+            <p class="big" class:tentative={snrTentative}>
+              {Math.round(readout.snrDb)}<span class="unit">dB</span>
+            </p>
+            {#if !snrTentative && snrRating}
+              <p class="rating" data-rating={snrRating}>{t.snrRating[snrRating]}</p>
+            {/if}
           {/if}
-        {/if}
-        <p class="hint left">{t.snrNote}</p>
-      </section>
+        </section>
+      </div>
+
+      <p class="target">{t.reverbTarget(target.toFixed(1), t.sizes[size])}</p>
+      <div class="sizes" role="radiogroup" aria-label={t.sizeLabel}>
+        {#each SIZES as s (s)}
+          <button
+            class="size"
+            role="radio"
+            aria-checked={size === s}
+            class:active={size === s}
+            onclick={() => chooseSize(s)}
+          >{t.sizes[s]}</button>
+        {/each}
+      </div>
+
+      <div class="primary-actions">
+        <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
+      </div>
 
       {#if hasBands}
         <!-- 帯域ごとの声と暗騒音の比 -->
         <section class="metric" aria-labelledby="room-band-snr">
           <p class="section-label" id="room-band-snr">{t.bandSnrLabel}</p>
+          {#if !filling}
+            {#if lowBands.length > 0}
+              <ul class="advice">
+                {#each lowBands as r (r.hz)}
+                  <li><strong>{t.bandSnrLow(formatOctaveBand(r.hz), String(Math.round(r.db!)))}</strong>。{t.bandSnrSource(r.hz)}</li>
+                {/each}
+              </ul>
+            {:else if bandRows.every((r) => r.db !== null)}
+              <p class="hint left">{t.bandSnrAllOk(String(BAND_SNR_CALL_DB))}</p>
+            {/if}
+          {/if}
           <ul class="band-list" class:tentative={filling}>
             {#each bandRows as r (r.hz)}
               <li class="band-row" class:low={!filling && r.db !== null && r.db < BAND_SNR_CALL_DB}>
@@ -198,18 +214,6 @@
               </li>
             {/each}
           </ul>
-          {#if !filling}
-            {#if lowBands.length > 0}
-              <ul class="advice">
-                {#each lowBands as r (r.hz)}
-                  <li><strong>{t.bandSnrLow(formatOctaveBand(r.hz), String(Math.round(r.db!)))}</strong>。{t.bandSnrSource(r.hz)}</li>
-                {/each}
-              </ul>
-            {:else if bandRows.every((r) => r.db !== null)}
-              <p class="hint left">{t.bandSnrAllOk(String(BAND_SNR_CALL_DB))}</p>
-            {/if}
-          {/if}
-          <p class="hint left">{t.bandSnrNote}</p>
         </section>
       {/if}
 
@@ -229,18 +233,26 @@
         {/if}
       {/if}
 
-      <p class="device">{t.deviceLabel}: {session.deviceLabel || t.deviceUnknown}</p>
-      <p class="passive">{t.howToNote}</p>
-      <p class="passive">{t.passiveNote}</p>
-    </div>
-
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
+      <!-- 注記はここに畳む。消さずに移す（#29） -->
+      <details class="about">
+        <summary>{t.aboutLabel}</summary>
+        {#if readout.rt60Sec === null}<p class="passive">{t.reverbUnmeasured}</p>{/if}
+        {#if reverbTentative}<p class="passive">{t.reverbTentative}</p>{/if}
+        {#if readout.snrDb === null}<p class="passive">{t.snrUnmeasured}</p>{/if}
+        <p class="passive">{t.snrNote}</p>
+        {#if hasBands}<p class="passive">{t.bandSnrNote}</p>{/if}
+        <p class="passive">{t.howToNote}</p>
+        <p class="passive">{t.passiveNote}</p>
+        <p class="device">{t.deviceLabel}: {session.deviceLabel || t.deviceUnknown}</p>
+      </details>
     </div>
   </div>
 {/if}
 
 <style>
+  .metric-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+  .not-yet { margin-top: 0.4rem; font-size: 0.82rem; font-weight: 700; color: var(--muted); text-align: left; }
+
   .band-list { margin-top: 0.4rem; list-style: none; }
   .band-list.tentative { opacity: 0.55; }
   .band-row {
