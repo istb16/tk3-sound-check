@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { analyzeAudio, type AudioScores, type AdviceCode } from './AudioAnalyzer.ts';
+  import { analyzeAudio, AXIS_MAX, type AudioScores, type AdviceCode } from './AudioAnalyzer.ts';
   import { LABELS } from './scores.ts';
   import { T } from './i18n.ts';
   // 共有層。マイクの取り込みと WAV 書き出しは機能に依らない
@@ -61,7 +61,7 @@
   const unreliable = $derived.by(() => {
     if (!scores) return [];
     const axes = new Set(scores.unreliable);
-    if (!rawCapture) { axes.add('noise'); axes.add('reverb'); }
+    if (!rawCapture) axes.add('noise');
     return [...axes];
   });
 
@@ -223,7 +223,7 @@
     <div><VerdictPanel {scores} {t} /></div>
     <div class="panel chart-panel">
       <p class="panel-label">SPECTRUM</p>
-      <RadarChart scores={scores} labels={LABELS} displayLabels={t.radarLabels} size={255} />
+      <RadarChart scores={scores} labels={LABELS} displayLabels={t.radarLabels} maxes={AXIS_MAX} size={255} />
     </div>
     <div><ScoreBreakdown {scores} {t} {unreliable} /></div>
     {#if scores.advice.length > 0}

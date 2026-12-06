@@ -7,10 +7,20 @@
     scores?: Record<string, number>;
     labels?: string[];
     displayLabels?: string[];
+    /**
+     * 軸ごとの満点。点を満点に対する割合で置くために要る。
+     *
+     * 以前は渡しておらず、点数を「100点満点のうちの値」として置いていた——25点満点の
+     * 20点が中心から2割の位置に描かれ、色も赤になっていた。省略すると 100 とみなす。
+     */
+    maxes?: Record<string, number>;
     size?: number;
   }
 
-  let { scores = {}, labels = [], displayLabels, size = 260 }: Props = $props();
+  let { scores = {}, labels = [], displayLabels, maxes = {}, size = 260 }: Props = $props();
+
+  /** 満点に対する割合[%]。色の段階（scoreColor）も同じ尺度で引く */
+  const pct = (key: string): number => ((scores[key] ?? 0) / (maxes[key] ?? 100)) * 100;
   const axisLabels = $derived(displayLabels ?? labels);
 
   const levels = 4;
@@ -42,7 +52,7 @@
 
   const dataPoints = $derived(
     labels.map((key, i) => {
-      const val = (scores[key] ?? 0) / 100;
+      const val = pct(key) / 100;
       return toXY(i * step, r * Math.max(val, 0.02));
     })
   );
@@ -87,7 +97,7 @@
   />
 
   {#each dataPoints as pt, i}
-    {@const val = scores[labels[i]] ?? 0}
+    {@const val = pct(labels[i])}
     <circle cx={pt.x} cy={pt.y} r="4.5" style:fill={scoreColor(val)} style:stroke="var(--surface)" stroke-width="1.5" />
   {/each}
 </svg>

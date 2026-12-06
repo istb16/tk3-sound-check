@@ -79,8 +79,7 @@ export const FEATURES: Feature[] = [
     path: '/quality',
     text: qualityText,
     component: QualityCheck,
-    // 録った声がどうかを採点する。部屋の要因（ノイズ・残響）も今は採点に入っているが、
-    // それを会場側へ移すのは次の段階（#16）。ここでは置き場所だけを決める
+    // このマイクで録れた声を採点する。部屋の残響は採点しない（ルームチェックの担当、#16）
     group: 'mic',
     icon: QualityIcon,
     // 唯一のバッチ処理・唯一の採点なので、既存の基準色をそのまま持たせる

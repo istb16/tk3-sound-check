@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { analyzeSamples } from './AudioAnalyzer.ts';
 
 /**
- * 残響軸の採点の扱い。推定器そのものの検査は lib/speech/estimators.test.ts にある
- * （推定器はルームチェックと共有するので lib に移した）。ここに残すのは
- * 「測れない・根拠が薄い残響を、音質チェックがどう採点するか」だけである。
+ * 音質チェックは残響を採点しない（#16）。残響時間は部屋の性質で、マイクを替えても
+ * 直らないので、会場側のルームチェックで測る。
+ *
+ * ここで守るのは「残響が長い部屋で録っても、マイク側の判定が残響のせいで
+ * 下がらない」こと。以前は残響軸（20点）があり、同じマイク・同じ置き方でも
+ * 響く部屋で録るだけで判定が落ちていた。
  */
 
 const SR = 16000;
@@ -21,9 +24,9 @@ function rng(seed: number): () => number {
   };
 }
 
-/** 発話バーストと既知の減衰率の残響尾（estimators.test.ts と同じ形） */
-function decayingBursts(rt60Sec: number, bursts: number): Float32Array {
-  const burstSec = 0.4, pauseSec = 0.7, amp = 0.1;
+/** 発話バーストと既知の減衰率の残響尾 */
+function decayingBursts(rt60Sec: number, bursts = 8): Float32Array {
+  const burstSec = 0.4, pauseSec = 1.2, amp = 0.1;
   const total = Math.floor((burstSec + pauseSec) * bursts * SR);
   const data = new Float32Array(total);
   const rnd = rng(12345);
@@ -41,22 +44,24 @@ function decayingBursts(rt60Sec: number, bursts: number): Float32Array {
   return data;
 }
 
-describe('残響軸の採点', () => {
-  it('減衰イベントが少なければ参考値にし、満点は与えない', () => {
-    // 実測（4話者・43条件）では、イベントが4件未満だと誤差が3.7倍になる
-    const res = analyzeSamples(decayingBursts(0.5, 3), SR);
-    expect(res.unreliable).toContain('reverb');
-    // 参考値でも満点は与えない（測れていない軸で good を出さないため）
-    expect(res.verdict.level).not.toBe('good');
+describe('音質チェックは残響を採点しない', () => {
+  it('残響が長い部屋で録っても、残響を理由に判定も総合点も下がらない', () => {
+    const dry = analyzeSamples(decayingBursts(0.3), SR);
+    const wet = analyzeSamples(decayingBursts(1.2), SR);
+    // 残響が限定要因として挙がることは無い（そもそも軸が無い）
+    expect(['noise', 'frequency', 'volume', 'clip', null]).toContain(wet.verdict.limitingAxis);
+    // 残響の尾を暗騒音に数えないので、ノイズ軸も残響で崩れない
+    expect(Math.abs(wet.noise - dry.noise)).toBeLessThanOrEqual(3);
+    expect(wet.overall).toBeGreaterThanOrEqual(dry.overall - 5);
   });
 
-  it('測定不能なら残響軸を参考値として扱い、満点は与えない', () => {
-    const rnd = rng(2);
-    const data = new Float32Array(SR * 4);
-    for (let i = 0; i < data.length; i++) data[i] = 0.1 * rnd();
-    const res = analyzeSamples(data, SR);
-    expect(res.rt60Sec).toBeNull();
-    expect(res.unreliable).toContain('reverb');
-    expect(res.advice.some((a) => a.code === 'reverb-unmeasurable')).toBe(true);
+  it('残響の助言は出さない（部屋の響きはルームチェックの担当）', () => {
+    const wet = analyzeSamples(decayingBursts(1.2), SR);
+    expect(wet.advice.map((a) => a.code).some((c) => c.startsWith('reverb'))).toBe(false);
+  });
+
+  it('残響時間の推定そのものは続ける（SNR の補正に要る）', () => {
+    const wet = analyzeSamples(decayingBursts(1.2), SR);
+    expect(wet.rt60Sec).not.toBeNull();
   });
 });

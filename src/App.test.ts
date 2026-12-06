@@ -9,7 +9,9 @@ vi.mock('./lib/audio/capture.ts', () => ({
   recordMicrophone: vi.fn(),
   startMonitor:     vi.fn(),
 }));
-vi.mock('./features/quality/AudioAnalyzer.ts', () => ({
+// 解析だけを差し替え、満点（AXIS_MAX）など画面が引く定数は本物を使う
+vi.mock('./features/quality/AudioAnalyzer.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./features/quality/AudioAnalyzer.ts')>()),
   analyzeAudio: vi.fn(),
 }));
 
@@ -41,7 +43,7 @@ function mountApp(): void {
 }
 
 const mockScores: AudioScores = {
-  overall: 82, noise: 22, reverb: 17, frequency: 21, volume: 13, clip: 9,
+  overall: 65, noise: 22, frequency: 21, volume: 13, clip: 9,
   advice: [],
   provenance: {
     bandwidthHz: 8000, cutoffDropDb: 4, silenceFloorDb: -52,
@@ -50,7 +52,7 @@ const mockScores: AudioScores = {
   rt60Sec: 0.45,
   unreliable: [],
   verdict: { level: 'usable', limitingAxis: 'clip', unconfirmed: false },
-  measured: { snrDb: 28.4, rt60Sec: 0.45, bandwidthHz: 8000, activeSpeechDbfs: -17.2, clipRate: 0 },
+  measured: { snrDb: 28.4, bandwidthHz: 8000, activeSpeechDbfs: -17.2, clipRate: 0 },
 };
 
 function selectFile(file: File): void {
@@ -412,10 +414,10 @@ describe('シェル — 言語切替', () => {
 
     const names = (): (string | null)[] =>
       [...document.querySelectorAll('.b-name')].map((el) => el.textContent);
-    expect(names()).toEqual(['ノイズ', '残響', '周波数バランス', '音量', '音割れ']);
+    expect(names()).toEqual(['ノイズ', '周波数バランス', '音量', '音割れ']);
 
     await page.getByRole('button', { name: 'EN' }).click();
-    await expect.poll(names).toEqual(['Noise', 'Reverberation', 'Frequency Balance', 'Volume', 'Clipping']);
+    await expect.poll(names).toEqual(['Noise', 'Frequency Balance', 'Volume', 'Clipping']);
   });
 
   it('言語は機能の中身にも伝わる（ボリュームチェックのエラー）', async () => {

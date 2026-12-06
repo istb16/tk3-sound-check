@@ -1,19 +1,25 @@
 /**
  * 音質分析のコア。
  *
- * 目的は「この録音は会議の環境としてどのレベルか」を客観的に示すこと。
- * 話者の喋り方（声量のムラ、間の取り方）は評価しない。環境の評価ではないため。
+ * 目的は「このマイク（この置き方）で、会議に使える声が録れているか」を客観的に示すこと。
+ * 話者の喋り方（声量のムラ、間の取り方）は評価しない。
  *
  * 評価軸と配点（合計100点）:
  *
- *   ノイズ (noise)            25点  SNR。環境の主要因
- *   周波数バランス (frequency) 25点  有効帯域・明瞭度・こもり・キンキン
- *   残響 (reverb)             20点  RT60。環境の主要因
- *   音量 (volume)             15点  有効音声レベル。機材設定
- *   音割れ (clip)             15点  クリッピング。機材設定
+ *   ノイズ (noise)            30点  SNR。マイクとの距離と部屋の騒音の両方が入る
+ *   周波数バランス (frequency) 30点  有効帯域・明瞭度・こもり・キンキン
+ *   音量 (volume)             20点  有効音声レベル。機材設定
+ *   音割れ (clip)             20点  クリッピング。機材設定
  *
- * 閾値の根拠は既存規格に置く（ITU-T P.56 の有効音声レベル、ISO 3382 の残響時間、
- * ITU-T の広帯域音声帯域）。絶対音圧は扱わない——ブラウザはマイク感度を知らないため
+ * **残響は採点しない**（#16）。残響時間は部屋の性質で、マイクを替えても直らない。
+ * 部屋の要因は会場側のルームチェックで測る。以前は残響軸（20点）があり、マイクを
+ * 替えれば直るものと部屋を替えないと直らないものが1つの判定に混ざっていた。
+ * 残響時間の推定そのものは今も行う——SNR の推定で残響の尾を暗騒音に数えないために要る。
+ *
+ * SNR は両方に出す。同じ数字にマイクとの距離と部屋の騒音の両方が入っているからで、
+ * ここでの直し方は「マイクを口元へ」、ルームチェックでの直し方は「騒音源を止める」になる。
+ *
+ * 閾値の根拠は既存規格に置く（ITU-T P.56 の有効音声レベル、ITU-T の広帯域音声帯域）。絶対音圧は扱わない——ブラウザはマイク感度を知らないため
  * dBFS から dBA への換算は原理的に不可能で、ノイズは相対値(SNR)でしか語れない。
  *
  * 分析本体 `analyzeSamples` は Float32Array を直接受け取り、DOM/Web Audio に
@@ -43,8 +49,6 @@ export const ADVICE_CODES = [
   'level-high',
   'bandwidth-narrow',
   'muffled',
-  'reverb-strong',
-  'reverb-unmeasurable',
   'clipping',
   'noise-high',
 ] as const;
@@ -55,24 +59,34 @@ export interface AdviceItem {
   code: AdviceCode;
   /**
    * 文面に埋める数値。意味はコードごとに決まる。
-   * 'bandwidth-narrow' は帯域上限[Hz]、'reverb-strong' は残響時間[秒]。
+   * 'bandwidth-narrow' は帯域上限[Hz]、'muffled' は傾斜[dB/oct]。
    */
   value?: number;
 }
 
 /** スコア軸のキー */
-export type ScoreAxis = 'volume' | 'frequency' | 'reverb' | 'clip' | 'noise';
+export type ScoreAxis = 'volume' | 'frequency' | 'clip' | 'noise';
 
-/** 各軸の満点。合計100 */
+/**
+ * 各軸の満点。合計100。
+ *
+ * 残響軸（20点）を外したとき、残りを 25/25/15/15 から 30/30/20/20 に配り直した。
+ * 総合点を内訳の単純合計のまま 100点満点に保つため（換算すると、画面の内訳を足しても
+ * 総合点にならない）。
+ *
+ * **判定は変わらない。** 判定と誤差（`AXIS_RATIO_UNCERTAINTY`）は各軸の満点に対する
+ * 達成率で決めており、採点はどの軸も満点に対する割合で書いてある（周波数の内訳と
+ * 音割れの連続長の減点もそうした）ので、配り直しても達成率は同じになる。
+ * 変わるのは総合点の重み（ノイズ・周波数が 0.25→0.30、音量・音割れが 0.15→0.20）だけ。
+ */
 export const AXIS_MAX: Record<ScoreAxis, number> = {
-  noise:     25,
-  frequency: 25,
-  reverb:    20,
-  volume:    15,
-  clip:      15,
+  noise:     30,
+  frequency: 30,
+  volume:    20,
+  clip:      20,
 };
 
-/** 会議の録音環境として使えるかの判定 */
+/** このマイクで会議に使える声が録れているかの判定 */
 export type VerdictLevel = 'good' | 'usable' | 'poor';
 
 /**
@@ -102,8 +116,6 @@ export interface Verdict {
 export interface Measured {
   /** 声に対する背景ノイズの比[dB] */
   snrDb: number | null;
-  /** 残響時間[秒] */
-  rt60Sec: number | null;
   /** 実測した帯域上限[Hz] */
   bandwidthHz: number;
   /** 発話区間の音量レベル[dBFS] */
@@ -116,17 +128,20 @@ export interface AudioScores {
   overall: number;
   volume: number;
   frequency: number;
-  reverb: number;
   clip: number;
   noise: number;
   advice: AdviceItem[];
   /** この録音が環境評価に使えるか（加工の痕跡）。スコアには影響しない */
   provenance: Provenance;
-  /** 推定できたRT60[秒]。測定不能なら null */
+  /**
+   * SNR の補正に使った残響時間[秒]。測定不能なら null。
+   * **採点にも画面にも使わない**（部屋の残響はルームチェックの担当）。検証スクリプトが
+   * SNR の推定条件を確かめるためだけに残している。
+   */
   rt60Sec: number | null;
   /** 加工の痕跡や測定不能により信用できない軸。UIで「参考値」として明示する */
   unreliable: ScoreAxis[];
-  /** 「このまま会議していいのか」の答え */
+  /** 「このマイクで会議に使える声が録れているか」の答え */
   verdict: Verdict;
   /** 判定の根拠になった実測値 */
   measured: Measured;
@@ -148,34 +163,30 @@ export function analyzeSamples(channelData: Float32Array, sampleRate: number): A
   const volume    = Math.round(calcVolumeScore(channelData, sampleRate, advice));
   const freqResult = calcFrequencyScore(channelData, sampleRate, provenance.bandwidthHz, advice);
   const frequency = Math.round(freqResult.score);
-  const reverb    = Math.round(calcReverbScore(reverbEst.rt60Sec, advice));
   const clip      = Math.round(calcClipScore(channelData, advice));
   const noise     = Math.round(calcNoiseScore(channelData, sampleRate, reverbEst.rt60Sec, advice));
 
   const measured: Measured = {
     snrDb: estimateSnr(channelData, sampleRate, reverbEst.rt60Sec).snrDb,
-    rt60Sec: reverbEst.rt60Sec,
     bandwidthHz: provenance.bandwidthHz,
     activeSpeechDbfs: estimateLevel(channelData, sampleRate).activeSpeechDbfs,
     clipRate: estimateClipping(channelData).clipRate,
   };
 
   // overall は内訳の単純合計（各軸の満点合計が100になるよう設計している）
-  const overall = clamp(volume + frequency + reverb + clip + noise, 0, 100);
+  const overall = clamp(volume + frequency + clip + noise, 0, 100);
 
-  // 残響が測れなかった／根拠が薄い場合、その軸のスコアは参考値として明示する。
   const unreliable: ScoreAxis[] = [...unreliableAxes(provenance)];
-  if (!reverbEst.confident && !unreliable.includes('reverb')) unreliable.push('reverb');
   // 傾斜が測れない（1kHz以上に信号が無い / 帯域が2kHzも無い）ときは、周波数軸の
   // 10点分を測らずに中間値で埋めている。黙って部分点を出さず参考値として開示する。
   if (!freqResult.slopeMeasured && !unreliable.includes('frequency')) unreliable.push('frequency');
 
   return {
-    overall, volume, frequency, reverb, clip, noise,
+    overall, volume, frequency, clip, noise,
     advice, provenance,
     rt60Sec: reverbEst.rt60Sec,
     unreliable,
-    verdict: judge({ volume, frequency, reverb, clip, noise }, unreliable),
+    verdict: judge({ volume, frequency, clip, noise }, unreliable),
     measured,
   };
 }
@@ -207,19 +218,17 @@ const VERDICT_USABLE_RATIO = 0.35;
  * 各軸の達成率の不確かさ。**validation/report.md の実測値から換算した値。**
  *
  * 判定は3値なので、問うべきは「点数の誤差が何点か」ではなく
- * 「同じ部屋を測り直して同じ答えが出るか」である。実測すると出ない——真のRT60を
- * 0.7秒に固定して話者と応答の実現だけを振ると、判定が good / usable / poor に
- * 3つに割れた（report.md の「判定の再現性」）。原因は算数で出る:
- * 残響軸は 0.2秒で満点・0.9秒で0点の直線なので、RT60の誤差 0.093秒は
- * 達成率 0.133 に相当する。いっぽう判定の境界の間隔は 0.55-0.35 = 0.20 しかない。
- * **誤差が判定帯の幅に近ければ、判定は測定ではなく抽選になる。**
+ * 「同じ条件を測り直して同じ答えが出るか」である。残響軸があった頃は出なかった——
+ * 真のRT60を0.7秒に固定して話者と応答の実現だけを振ると、判定が good / usable / poor
+ * に3つに割れた（report.md の「判定の再現性」）。残響軸は 0.2秒で満点・0.9秒で0点の
+ * 直線で、RT60の誤差 0.093秒が達成率 0.133 に相当し、判定の境界の間隔 0.20 に
+ * 近かった。**誤差が判定帯の幅に近ければ、判定は測定ではなく抽選になる。**
+ * 残響軸を外した（#16）ので、残る4軸の不確かさは最大でも 0.08 である。
  *
- * 換算の根拠（いずれも report.md の実測）:
- *   reverb    確定値のRT60 MAE 0.093秒 ÷ (0.9-0.2)秒 = 0.132 → 切り上げて 0.14
- *             参考値の行はすでに unreliable 経由で断定を止めるので、確定値の値を使う
+ * 換算の根拠（いずれも report.md の実測。達成率なので満点を配り直しても変わらない）:
  *   noise     SNR MAE 1.5dB ÷ 満点 45dB = 0.033（定常ノイズと多人数の話し声）
- *   frequency 帯域上限 MAE 6Hz（ほぼ0点）＋ 傾斜 MAE 0.75dB/oct ≒ 0.6点 ÷ 25点
- *   volume    P.56 Method B との差 0.87dB × 1.25点/dB ÷ 15点 = 0.073
+ *   frequency 帯域上限 MAE 6Hz（ほぼ0）＋ 傾斜 MAE 0.75dB/oct ≒ 傾斜点の 0.06 × 内訳 4割 ≒ 0.024
+ *   volume    P.56 Method B との差 0.87dB ÷ 減点幅 12dB = 0.073
  *   clip      44.1kHzへのリサンプルでクリップ率が最大38%目減りする分
  *
  * **MAE は信頼区間ではない。** 「典型的な誤差」を境界からの安全距離として使って
@@ -235,7 +244,6 @@ const VERDICT_USABLE_RATIO = 0.35;
  * 「定数が実測より楽観」なら警告する。
  */
 export const AXIS_RATIO_UNCERTAINTY: Record<ScoreAxis, number> = {
-  reverb:    0.14,
   noise:     0.04,
   frequency: 0.03,
   volume:    0.08,
@@ -303,7 +311,7 @@ function judge(scores: Record<ScoreAxis, number>, unreliable: ScoreAxis[]): Verd
 }
 
 // ==========================================================================
-// 1. 音量レベル [15点満点]
+// 1. 音量レベル [20点満点]
 // ==========================================================================
 // 有効音声レベル(dBFS)が実用的な範囲に収まっているかを評価する。
 //
@@ -373,7 +381,7 @@ function calcVolumeScore(data: Float32Array, sampleRate: number, advice: AdviceI
 }
 
 // ==========================================================================
-// 2. 周波数バランス [25点満点]
+// 2. 周波数バランス [30点満点]
 // ==========================================================================
 // 内訳は2つだけ。どちらも物理量として実測でき、真値と比べられるもの。
 //
@@ -403,8 +411,9 @@ function calcFrequencyScore(
   bandwidthHz: number,
   advice: AdviceItem[],
 ): { score: number; slopeMeasured: boolean } {
-  const BANDWIDTH_MAX = 15;
-  const SLOPE_MAX     = 10;
+  // 帯域 6割・傾斜 4割（25点満点だった頃の 15点・10点）。満点に対する割合で持つ
+  const BANDWIDTH_MAX = AXIS_MAX.frequency * 0.6;
+  const SLOPE_MAX     = AXIS_MAX.frequency * 0.4;
 
   // ---- 有効帯域幅 ----
   // ITU-T の超広帯域音声(16kHz)で満点、電話品質(3.4kHz)で0点。
@@ -508,77 +517,7 @@ const ADVISE_NARROW_HZ = 7000;
 const ADVISE_MUFFLED_DB_OCT = -14;
 
 // ==========================================================================
-// 3. 残響 [20点満点]
-// ==========================================================================
-// 会議室の音の悪さの主要因のひとつ。「静かな部屋なのに聞き取りにくい」の主犯で、
-// かつユーザーが対処できる（カーテン、カーペット、マイクを口元に近づける）。
-//
-// 閾値は ANSI S12.60 / ISO 9921 の目安に置く。0.2秒以下は処理された部屋か
-// 近接マイク、0.9秒以上は硬い面ばかりの部屋で発話が明らかに濁る水準。
-//
-// 測定不能な場合（喋り続けていて自由減衰が無い、デッドすぎて発話自体の減衰と
-// 分離できない）は中間値を返し、その軸を unreliable に入れる。満点は与えない。
-/**
- * 残響軸で満点・0点とするRT60[秒]。**満点は音響処理をした部屋か近接マイクを意味する。**
- *
- * 以前は 0.4／1.2秒だった。品質の尺度としては上が詰まっており、0.13秒の録音と
- * 0.25秒の録音が同じ満点になっていた。
- *
- * 根拠: ANSI S12.60 は小さな教室に RT60 0.6秒以下を求め、ISO 9921 は 0.5秒を
- * 超えると明瞭度が落ちるとする。0.2秒は処理された部屋か近接マイク、0.9秒は
- * 硬い面ばかりの部屋で発話が明らかに濁る水準。
- *
- * 注意: 確定値のRT60でも推定誤差は MAE 0.093秒あり、0.2〜0.9秒という幅の13%に
- * 相当する。**この軸の点数を細かく読んではいけない。** 判定が境界に近いときに
- * 断定しないのは AXIS_RATIO_UNCERTAINTY がこの幅を持っているため。
- */
-const REVERB_GOOD_SEC = 0.2;
-const REVERB_BAD_SEC  = 0.9;
-
-function calcReverbScore(rt60Sec: number | null, advice: AdviceItem[]): number {
-  const MAX = AXIS_MAX.reverb;
-  const GOOD_SEC = REVERB_GOOD_SEC;
-  const BAD_SEC  = REVERB_BAD_SEC;
-
-  if (rt60Sec === null) {
-    advice.push({ code: 'reverb-unmeasurable' });
-    // 測定できなかったときは「使えるかどうかの境界」に置く。0.6倍にしていた頃は、
-    // 実測した0.7秒の部屋(6/20)より測定不能(12/20)のほうが高得点になっていた。
-    return MAX * VERDICT_USABLE_RATIO;
-  }
-
-  const score = clamp((1 - (rt60Sec - GOOD_SEC) / (BAD_SEC - GOOD_SEC)) * MAX, 0, MAX);
-
-  /**
-   * 残響を助言するRT60[秒]。**採点の境界（0.2／0.9秒）とは別に持つ。**
-   *
-   * 以前は0.7秒。助言の的中を測って初めて分かったが、**それでは再現率0.44しか
-   * 無かった**——実際に残響の強い部屋（RT60 1.0秒）の半分以上で助言が出ない。
-   * 原因は推定側の偏り。RT60は系統的に短く出る（bias -0.11秒）ので、真値1.0秒の
-   * 部屋は中央値0.68秒と推定される。0.7秒の閾値はその真下にある。
-   *
-   * 掃引した結果（真値の基準は ANSI S12.60 の教室上限 0.6秒）:
-   *   閾値0.70 … 適合率1.00 / 再現率0.44
-   *   閾値0.60 … 適合率1.00 / 再現率0.64  ← これ
-   *   閾値0.50 … 適合率0.87 / 再現率0.80
-   *   閾値0.40 … 適合率0.67 / 再現率0.96
-   *
-   * 0.60秒は0.70秒を完全に上回る（空振りは同じ0件で、見落としが5件減る）。
-   * これ以上下げると空振りが出る。**空振りは見落としより重い**——直さなくてよい
-   * ものを直せと言うほうが道具への信頼を損なうので、ここで止める。
-   *
-   * 0.60秒という値そのものは ANSI S12.60 が小さな教室に求める上限で、掃引に
-   * 合わせて選んだ数字ではない。偏りを打ち消す補正を入れる必要が無かったのは、
-   * 推定が短く出る方向に偏っているためたまたま都合が良かっただけである。
-   */
-  const ADVISE_REVERB_SEC = 0.6;
-  if (rt60Sec > ADVISE_REVERB_SEC) advice.push({ code: 'reverb-strong', value: rt60Sec });
-
-  return score;
-}
-
-// ==========================================================================
-// 4. 音割れ（クリッピング） [15点満点]
+// 3. 音割れ（クリッピング） [20点満点]
 // ==========================================================================
 // - 絶対値0.98以上のサンプルをクリップとしてカウント
 // - 連続クリップ(バースト)は波形の歪みが顕著なため、追加で重く減点
@@ -593,7 +532,8 @@ function calcClipScore(data: Float32Array, advice: AdviceItem[]): number {
 
   // 連続クリップ(バースト歪み)は追加減点
   if (longestRunSamples > 5) {
-    score = clamp(score - Math.min(MAX * 0.5, longestRunSamples * 0.3), 0, MAX);
+    // 15点満点だった頃の「1サンプル 0.3点」を満点に対する割合（1サンプル 2%）で持つ
+    score = clamp(score - Math.min(MAX * 0.5, longestRunSamples * 0.02 * MAX), 0, MAX);
   }
 
   if (clippedCount > 0) advice.push({ code: 'clipping' });
@@ -602,7 +542,7 @@ function calcClipScore(data: Float32Array, advice: AdviceItem[]): number {
 }
 
 // ==========================================================================
-// 5. 背景ノイズ [25点満点]
+// 4. 背景ノイズ [30点満点]
 // ==========================================================================
 // 有音区間と無音(ノイズフロア)区間のRMS比からSNRを推定する。
 //
@@ -640,8 +580,6 @@ const FULL_MARKS_SNR_DB = 45;
  * 数値を検証側に写さず、ここから公開する。
  */
 export const AXIS_RATIO_PER_UNIT = {
-  /** RT60 1秒あたりに動く達成率 */
-  reverbPerSec: 1 / (REVERB_BAD_SEC - REVERB_GOOD_SEC),
   /** SNR 1dBあたりに動く達成率 */
   noisePerDb: 1 / FULL_MARKS_SNR_DB,
 } as const;

@@ -90,7 +90,7 @@ describe('実録音での動作確認（fixtures/real/ にファイルがある�
         '  -- スコア --',
         `  総合 ${res.overall}/100`,
         `    ノイズ ${res.noise}/${AXIS_MAX.noise}  周波数 ${res.frequency}/${AXIS_MAX.frequency}  ` +
-          `残響 ${res.reverb}/${AXIS_MAX.reverb}  音量 ${res.volume}/${AXIS_MAX.volume}  ` +
+          `音量 ${res.volume}/${AXIS_MAX.volume}  ` +
           `音割れ ${res.clip}/${AXIS_MAX.clip}`,
         `  判定 ${res.verdict.level}` +
           (res.verdict.limitingAxis ? ` (最弱 ${res.verdict.limitingAxis})` : '') +
@@ -106,9 +106,7 @@ describe('実録音での動作確認（fixtures/real/ にファイルがある�
         expect(res[axis], `${axis} >= 0`).toBeGreaterThanOrEqual(0);
         expect(res[axis], `${axis} <= 満点`).toBeLessThanOrEqual(AXIS_MAX[axis]);
       }
-      expect(res.overall).toBe(
-        res.noise + res.frequency + res.reverb + res.volume + res.clip,
-      );
+      expect(res.overall).toBe(res.noise + res.frequency + res.volume + res.clip);
     });
   }
 });

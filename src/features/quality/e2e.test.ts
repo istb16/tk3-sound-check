@@ -150,7 +150,9 @@ describe('E2E — 実WAVの解析フロー', () => {
     // 実測値は点数ではなく物理量
     const facts = [...document.querySelectorAll('.v-facts li')].map((el) => el.textContent ?? '');
     expect(facts.some((f) => f.includes('帯域上限'))).toBe(true);
-    expect(facts.some((f) => f.includes('残響時間'))).toBe(true);
+    // 残響は採点しない。実測値にも出さず、ルームチェックへの案内を出す（#16）
+    expect(facts.some((f) => f.includes('残響時間'))).toBe(false);
+    await expect.element(page.getByText(/会場側の「ルームチェック」で測ってください/)).toBeVisible();
   });
 
   it('録音前に読み上げ文のサンプルと案内が出る', async () => {
@@ -188,7 +190,7 @@ describe('E2E — 実WAVの解析フロー', () => {
     await analyzeViaUi(cleanToneWav());
 
     const svgLabels = [...document.querySelectorAll('.chart-panel svg text')].map((el) => el.textContent);
-    expect(svgLabels).toEqual(['ノイズ', '残響', '周波数バランス', '音量', '音割れ']);
+    expect(svgLabels).toEqual(['ノイズ', '周波数', '音量', '音割れ']);
   });
 
   it('クリーンなトーンは音割れが検出されず、クリッピング項目が満点になる', async () => {
@@ -290,7 +292,7 @@ describe('E2E — 表示言語と実解析の組み合わせ', () => {
     await expect.element(page.getByText('BREAKDOWN'), { timeout: 15000 }).toBeVisible();
 
     const names = [...document.querySelectorAll('.b-name')].map((el) => el.textContent);
-    expect(names).toEqual(['Noise', 'Reverberation', 'Frequency Balance', 'Volume', 'Clipping']);
+    expect(names).toEqual(['Noise', 'Frequency Balance', 'Volume', 'Clipping']);
   });
 
   it('EN ではアドバイスも英語で出る', async () => {

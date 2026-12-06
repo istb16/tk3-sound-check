@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { AudioScores } from './AudioAnalyzer.ts';
   import type { QualityText } from './i18n.ts';
+  import { navigate } from '../../shell/router.svelte.ts';
 
   interface Props {
     scores: AudioScores;
@@ -16,7 +17,6 @@
   const facts = $derived.by(() => {
     const list: string[] = [];
     if (m.snrDb !== null) list.push(t.factSnr(m.snrDb));
-    list.push(m.rt60Sec !== null ? t.factRt60(m.rt60Sec) : t.factRt60Unknown);
     list.push(t.factBandwidth(m.bandwidthHz));
     if (m.activeSpeechDbfs !== null) list.push(t.factLevel(m.activeSpeechDbfs));
     if (m.clipRate !== null) {
@@ -24,6 +24,13 @@
     }
     return list;
   });
+
+  /** メニューのタイルと同じく、本物のリンクのままクリックだけルーターで処理する */
+  function goRoom(e: MouseEvent): void {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    navigate('/room');
+  }
 
   const limitingName = $derived(
     verdict.limitingAxis === null ? '' : t.categoryNames[verdict.limitingAxis],
@@ -49,6 +56,10 @@
       <li>{fact}</li>
     {/each}
   </ul>
+  <!-- 残響は採点しない。黙って消すと「部屋は問題なかった」と読まれるので、どこで測るかを言う -->
+  <p class="v-room">
+    <a href="/room" onclick={goRoom}>{t.roomCheckNote}</a>
+  </p>
 </div>
 
 <style>
@@ -75,6 +86,14 @@
     line-height: 1.6;
     color: var(--body-soft);
   }
+
+  .v-room {
+    margin-top: 0.8rem;
+    font-size: 0.72rem;
+    line-height: 1.6;
+  }
+
+  .v-room a { color: var(--body-soft); }
 
   .v-facts-label {
     margin-top: 1.1rem;
