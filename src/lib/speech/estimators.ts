@@ -577,6 +577,11 @@ export interface ReverbEstimate {
    * 誤差を層別できるように外へ出す。
    */
   perEventDropDb: number[];
+  /**
+   * イベントごとに近似に使った区間[開始, 終了)（標本の番号）。`perEventRt60` と同じ順序。
+   * 別の推定器（減衰の最尤推定、#28 の候補5）を同じ区間で比べるために外へ出す
+   */
+  perEventSpan: Array<[number, number]>;
 }
 
 export function estimateReverb(data: Float32Array, sampleRate: number): ReverbEstimate {
@@ -589,13 +594,14 @@ export function estimateReverb(data: Float32Array, sampleRate: number): ReverbEs
     raw.push(dbfs(rms(data, i, frameLen)));
   }
   if (raw.length < DECAY_MIN_FRAMES * 4) {
-    return { rt60Sec: null, confident: false, events: 0, perEventRt60: [], perEventDropDb: [] };
+    return { rt60Sec: null, confident: false, events: 0, perEventRt60: [], perEventDropDb: [], perEventSpan: [] };
   }
 
   const levels  = movingAverage(raw, DECAY_SMOOTH_FRAMES);
   const floorDb = percentile(levels, DECAY_FLOOR_PERCENTILE) + DECAY_FLOOR_MARGIN_DB;
   const perEventRt60: number[] = [];
   const perEventDropDb: number[] = [];
+  const perEventSpan: Array<[number, number]> = [];
 
   let i = 1;
   while (i < levels.length) {
@@ -631,6 +637,7 @@ export function estimateReverb(data: Float32Array, sampleRate: number): ReverbEs
         if (rt60 >= RT60_MIN_SEC && rt60 <= RT60_MAX_SEC) {
           perEventRt60.push(rt60);
           perEventDropDb.push(dropDb);
+          perEventSpan.push([start * hop, (fitEnd - 1) * hop + frameLen]);
         }
       }
     }
@@ -641,7 +648,7 @@ export function estimateReverb(data: Float32Array, sampleRate: number): ReverbEs
   if (perEventRt60.length < DECAY_MIN_EVENTS) {
     return {
       rt60Sec: null, confident: false, events: perEventRt60.length,
-      perEventRt60, perEventDropDb,
+      perEventRt60, perEventDropDb, perEventSpan,
     };
   }
   const t20Events = perEventDropDb.filter((d) => d >= T20_DROP_DB).length;
@@ -654,6 +661,7 @@ export function estimateReverb(data: Float32Array, sampleRate: number): ReverbEs
     events: perEventRt60.length,
     perEventRt60,
     perEventDropDb,
+    perEventSpan,
   };
 }
 
