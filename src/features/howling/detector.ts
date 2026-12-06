@@ -233,6 +233,30 @@ export interface HowlingState {
   frames: number;
 }
 
+/**
+ * 検出の変種。**製品は既定値（どれも使わない）で動く。** 文献の特徴量を足したときに
+ * 取りこぼしや空振りが減るかを、同じ素材・同じパイプラインで比べるためにある
+ * （`validation/howling-live.ts`、#16 の F）。
+ */
+export interface HowlingTuning {
+  /**
+   * IMSD（interframe magnitude slope deviation、van Waterschoot & Moonen 2010）を
+   * 発振と断じる条件に AND で足す。直近 `frames` フレームの、そのビンの大きさ[dB]の
+   * 傾きのぶれが `maxDb` 以下のときだけ認める。発振は指数的に育つ（dB で直線）か、
+   * 飽和して一定になるので、ぶれが小さい。声の倍音は揺れる。
+   */
+  imsd?: { frames: number; maxDb: number };
+  /**
+   * 持続を「連続 N フレーム」ではなく、途中で `misses` フレームまで抜けてもよい形にする
+   * （IPMP に近い）。抜けたフレームは数えない。
+   */
+  persistenceMisses?: number;
+  /** 突出度の閾値を変える（既定 `PROMINENCE_DB`） */
+  prominenceDb?: number;
+  /** 持続に要るフレーム数を変える（既定 `SUSTAIN_FRAMES`） */
+  sustainFrames?: number;
+}
+
 interface Candidate {
   bin: number;
   freqHz: number;
@@ -287,7 +311,17 @@ export class HowlingDetector {
   private pendingClipped = false;
   private readonly clips: RingWindow;
 
-  constructor(sampleRate: number) {
+  private readonly tuning: HowlingTuning;
+  /** IMSD 用の、直近のスペクトル[dB]（リング） */
+  private readonly history: Float32Array[] = [];
+  private historyHead = 0;
+  private runMisses = 0;
+
+  constructor(sampleRate: number, tuning: HowlingTuning = {}) {
+    this.tuning = tuning;
+    if (tuning.imsd) {
+      for (let i = 0; i < tuning.imsd.frames + 1; i++) this.history.push(new Float32Array(FFT_SIZE >> 1));
+    }
     this.binHz = sampleRate / FFT_SIZE;
     this.framer = new FrameSplitter((sampleRate * FRAME_MS) / 1000);
     this.clips = new RingWindow((CLIP_WINDOW_SEC * 1000) / FRAME_MS);
@@ -382,6 +416,36 @@ export class HowlingDetector {
     for (let k = 0; k < this.spectrum.length; k++) {
       this.spectrum[k] = this.re[k] * this.re[k] + this.im[k] * this.im[k];
     }
+    if (this.history.length > 0) {
+      const h = this.history[this.historyHead];
+      for (let k = 0; k < h.length; k++) h[k] = 10 * Math.log10(this.spectrum[k] + 1e-20);
+      this.historyHead = (this.historyHead + 1) % this.history.length;
+    }
+  }
+
+  /**
+   * IMSD[dB]。直近 Q+1 フレームの大きさ L(0..Q)（新しい順）から、
+   * 全体の平均傾き S_Q と、短い区間の平均傾き S_m（m = 1..Q−1）の差の平均を取る。
+   * S_m = (1/m) Σ_{j<m} (L(j) − L(m)) / (m − j)。直線的に育つ（または一定の）音では 0 に近い。
+   */
+  private imsdAt(bin: number): number {
+    const Q = this.tuning.imsd!.frames;
+    if (this.frames < Q + 1) return Infinity;
+    const n = this.history.length;
+    const L = (j: number): number => {
+      const lo = Math.max(0, bin - 1), hi = bin + 1;
+      const h = this.history[(this.historyHead - 1 - j + n * 2) % n];
+      return Math.max(h[lo], h[bin], h[Math.min(h.length - 1, hi)]);
+    };
+    const slope = (m: number): number => {
+      let s = 0;
+      for (let j = 0; j < m; j++) s += (L(j) - L(m)) / (m - j);
+      return s / m;
+    };
+    const sQ = slope(Q);
+    let d = 0;
+    for (let m = 1; m < Q; m++) d += sQ - slope(m);
+    return Math.abs(d / (Q - 1));
   }
 
   /** バンドごとに、最もパワーの大きい極大点の突出度を測る */
@@ -411,7 +475,7 @@ export class HowlingDetector {
    */
   private pick(candidates: Array<Candidate | null>): Candidate | null {
     const sorted = candidates
-      .filter((c): c is Candidate => c !== null && c.prominenceDb >= PROMINENCE_DB)
+      .filter((c): c is Candidate => c !== null && c.prominenceDb >= (this.tuning.prominenceDb ?? PROMINENCE_DB))
       .sort((a, b) => b.prominenceDb - a.prominenceDb);
 
     for (const c of sorted) {
@@ -490,21 +554,31 @@ export class HowlingDetector {
       else return;
     }
 
+    const allowMisses = this.tuning.persistenceMisses ?? 0;
     // runBin >= 0 なら runFrames >= 1（cand が無い回で両方とも落としている）
     if (cand && this.runBin >= 0
         && this.continues(cand, this.runBin, this.runFreqSum / this.runFrames)) {
       this.runFrames++;
       this.runFreqSum += cand.freqHz;
+      this.runBin = cand.bin;
+    } else if (this.runBin >= 0 && this.runMisses < allowMisses) {
+      // 変種: 抜けを許す。続きでない候補（または無し）は1回だけ見逃す
+      this.runMisses++;
     } else if (cand) {
       this.runFrames = 1;
       this.runFreqSum = cand.freqHz;
+      this.runMisses = 0;
+      this.runBin = cand.bin;
     } else {
       this.runFrames = 0;
       this.runFreqSum = 0;
+      this.runMisses = 0;
+      this.runBin = -1;
     }
-    this.runBin = cand ? cand.bin : -1;
 
-    if (this.runFrames >= SUSTAIN_FRAMES) {
+    const imsdOk = !this.tuning.imsd || this.runBin < 0
+      || this.imsdAt(this.runBin) <= this.tuning.imsd.maxDb;
+    if (this.runFrames >= (this.tuning.sustainFrames ?? SUSTAIN_FRAMES) && imsdOk) {
       this.active = {
         bin: this.runBin,
         freqSum: this.runFreqSum,
@@ -515,6 +589,7 @@ export class HowlingDetector {
       this.runBin = -1;
       this.runFrames = 0;
       this.runFreqSum = 0;
+      this.runMisses = 0;
     }
   }
 
