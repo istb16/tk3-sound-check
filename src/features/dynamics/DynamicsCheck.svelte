@@ -16,6 +16,8 @@
   import { BLOCK_SEC } from '../../lib/dsp/loudness.ts';
   import { SpeakerChangeDetector } from '../../lib/speech/speaker-change.ts';
   import { monitorErrorMsg } from '../common-text.ts';
+  import MonitorIdle from '../MonitorIdle.svelte';
+  import MonitorStalled from '../MonitorStalled.svelte';
   import { T } from './i18n.ts';
   import {
     DynamicsMeter, HIST_HI, HIST_LO, LRA_DIFF_LU, MIN_SECTION_SEC, SECTION_DIFF_LU,
@@ -166,28 +168,9 @@
 </script>
 
 {#if monitorState === 'stalled'}
-  <div class="narrow-wrap">
-    <div class="panel" role="alert">
-      <p class="panel-label stalled-label">{t.stalledTitle}</p>
-      <p class="note">{t.stalledBody}</p>
-      <button class="btn-primary" onclick={start}>{t.resumeBtn}</button>
-    </div>
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
-    </div>
-  </div>
+  <MonitorStalled {t} onresume={start} onstop={stop} />
 {:else if monitorState !== 'listening' || readout === null || current === null}
-  <div class="narrow-wrap">
-    <div class="panel">
-      <p class="note">{t.note}</p>
-      {#if monitorState === 'error'}
-        <p class="error" role="alert">{errorMsg}</p>
-      {/if}
-      <button class="btn-primary" onclick={start} disabled={monitorState === 'starting'}>
-        {monitorState === 'error' ? t.retryBtn : t.startBtn}
-      </button>
-    </div>
-  </div>
+  <MonitorIdle {t} {monitorState} {errorMsg} onstart={start} />
 {:else}
   <div class="narrow-wrap">
     <div class="panel readout">
@@ -413,15 +396,6 @@
   .finding { margin-top: 0.6rem; font-size: 0.85rem; font-weight: 700; color: var(--ink); line-height: 1.5; }
   .btn-quiet.small { margin-top: 0.6rem; }
 
-  .passive {
-    margin-top: 0.35rem;
-    font-size: 0.68rem;
-    line-height: 1.5;
-    color: var(--muted);
-    text-align: left;
-  }
-
-  .actions { margin-top: 1.1rem; }
   .speaker-hint {
     margin-top: 0.8rem; padding: 0.7rem 0.8rem;
     border: 1px solid var(--accent, var(--line)); border-radius: 10px; text-align: left;

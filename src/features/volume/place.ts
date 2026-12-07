@@ -8,7 +8,7 @@
  * DOM非依存。`level.ts` の定数は引数で受け取る（循環した import を作らないため）。
  */
 
-import { percentile } from '../../lib/dsp/stats.ts';
+import { meanColumns, percentile } from '../../lib/dsp/stats.ts';
 
 /**
  * 場所の測定で、基準より何 dB 下まで有音とみなしてよいか（ゲートの床を基準から下げる量）。
@@ -82,10 +82,6 @@ export class PlaceCapture {
     if (active.length < o.windowFrames) return null;
 
     const used = active.slice(-o.windowFrames);
-    const nBands = used[0].bands.length;
-    const meanBands = new Array<number>(nBands).fill(0);
-    for (const f of used) for (let i = 0; i < nBands; i++) meanBands[i] += f.bands[i];
-    for (let i = 0; i < nBands; i++) meanBands[i] /= used.length;
-    return { powers: used.map((f) => f.power), meanBands };
+    return { powers: used.map((f) => f.power), meanBands: meanColumns(used.map((f) => f.bands))! };
   }
 }

@@ -261,6 +261,20 @@ body {
   color: var(--muted);
 }
 
+.hint.left { text-align: left; }
+
+/* 計測が止まった画面の、停止ボタンの段 */
+.actions { margin-top: 1.1rem; }
+
+/* 主役の下に小さく添える補足（手順の説明や前提の断り） */
+.passive {
+  margin-top: 0.35rem;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: left;
+}
+
 /* 使用中のマイク名。測定対象の取り違えに気づける唯一の手がかりなので必ず出す */
 .device {
   margin-top: 1rem;

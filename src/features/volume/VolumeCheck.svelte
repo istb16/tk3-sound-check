@@ -15,13 +15,16 @@
   import { DEFAULT_STALL_MS, MonitorSession } from '../../lib/audio/session.svelte.ts';
   import { T } from './i18n.ts';
   import { monitorErrorMsg } from '../common-text.ts';
+  import MonitorIdle from '../MonitorIdle.svelte';
+  import MonitorStalled from '../MonitorStalled.svelte';
   import { formatSigned } from '../../lib/format.ts';
   import {
     VolumeMeter, barRatio, FLOOR_DB, ACTIVE_WINDOW_SEC,
     BAND_MISMATCH_DB, NEAR_CLIP_WARN_SEC, COARSE_BAND_DB,
     type BlockedBy, type HeldReading, type MeterState, type Reference,
-    type PlaceReading, type Trend, trendBaseline, trendComparable,
+    type PlaceReading, type Trend, trendBaseline, trendComparable, TREND_POINTS,
   } from './level.ts';
+  import { clamp } from '../../lib/dsp/stats.ts';
   import {
     REFERENCE_TOUCH_INTERVAL_MS,
     clearStoredReference, loadReference, saveReference, touchReference,
@@ -441,11 +444,11 @@
     const p = trend.points[trend.points.length - 1];
     return p === null || p === undefined || trendBase === null ? null : p - trendBase;
   });
-  const trendY = (dev: number): number => 50 - (Math.max(-TREND_RANGE_DB, Math.min(TREND_RANGE_DB, dev)) / TREND_RANGE_DB) * 50;
+  const trendY = (dev: number): number => 50 - (clamp(dev, -TREND_RANGE_DB, TREND_RANGE_DB) / TREND_RANGE_DB) * 50;
   /** 折れ線。声の途切れ（null）で線を切る */
   const trendPath = $derived.by(() => {
     if (trendBase === null) return '';
-    const n = 60;
+    const n = TREND_POINTS;
     let d = '';
     let pen = false;
     const offset = n - trend.points.length;
@@ -491,31 +494,13 @@
 </script>
 
 {#if monitorState === 'stalled'}
-  <div class="narrow-wrap">
-    <div class="panel" role="alert">
-      <p class="panel-label stalled-label">{t.stalledTitle}</p>
-      <p class="note">{t.stalledBody}</p>
-      {#if reference !== null}
-        <p class="kept">{t.stalledKeepsReference}</p>
-      {/if}
-      <button class="btn-primary" onclick={resume}>{t.resumeBtn}</button>
-    </div>
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
-    </div>
-  </div>
+  <MonitorStalled {t} onresume={resume} onstop={stop}>
+    {#if reference !== null}
+      <p class="kept">{t.stalledKeepsReference}</p>
+    {/if}
+  </MonitorStalled>
 {:else if monitorState !== 'listening'}
-  <div class="narrow-wrap">
-    <div class="panel">
-      <p class="note">{t.note}</p>
-      {#if monitorState === 'error'}
-        <p class="error" role="alert">{errorMsg}</p>
-      {/if}
-      <button class="btn-primary" onclick={start} disabled={monitorState === 'starting'}>
-        {monitorState === 'error' ? t.retryBtn : t.startBtn}
-      </button>
-    </div>
-  </div>
+  <MonitorIdle {t} {monitorState} {errorMsg} onstart={start} />
 {:else}
   <div class="narrow-wrap">
     <div class="panel readout">
@@ -919,11 +904,5 @@
   .primary-actions.secondary { margin-top: 0.5rem; }
   .primary-actions.secondary > :first-child { flex: 1; }
 
-  .actions {
-    margin-top: 1.1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-  }
 
 </style>

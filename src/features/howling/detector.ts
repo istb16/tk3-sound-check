@@ -24,7 +24,7 @@ import {
   findStrongestPeak, interpolatePeakFreq, peakProminenceDb,
   type ProminenceOptions,
 } from '../../lib/dsp/peaks.ts';
-import { anyAbove } from '../../lib/dsp/stats.ts';
+import { anyAbove, powerDb } from '../../lib/dsp/stats.ts';
 import { FrameSplitter, RingWindow, SampleRing } from '../../lib/stream/frames.ts';
 
 /**
@@ -291,6 +291,12 @@ export class HowlingDetector {
   private readonly framer: FrameSplitter;
   private readonly ring = new SampleRing(FFT_SIZE);
 
+  /**
+   * Blackman-Harris（遠方サイドローブ −92dB）を使う。ハミング窓(−43dB)だと
+   * 強いピークのリークが周辺に偽のピークを作り、それは「持続する」ので
+   * 持続判定では落とせない。空振りを重く見る以上ここは譲れない
+   */
+  private readonly window = blackmanHarrisWindow(FFT_SIZE);
   private readonly samples = new Float32Array(FFT_SIZE);
   private readonly re = new Float32Array(FFT_SIZE);
   private readonly im = new Float32Array(FFT_SIZE);
@@ -403,13 +409,9 @@ export class HowlingDetector {
   }
 
   private computeSpectrum(): void {
-    // Blackman-Harris（遠方サイドローブ −92dB）を使う。ハミング窓(−43dB)だと
-    // 強いピークのリークが周辺に偽のピークを作り、それは「持続する」ので
-    // 持続判定では落とせない。空振りを重く見る以上ここは譲れない
-    const win = blackmanHarrisWindow(FFT_SIZE);
     this.ring.readInto(this.samples);
     for (let i = 0; i < FFT_SIZE; i++) {
-      this.re[i] = this.samples[i] * win[i];
+      this.re[i] = this.samples[i] * this.window[i];
       this.im[i] = 0;
     }
     fft(this.re, this.im);
@@ -418,7 +420,7 @@ export class HowlingDetector {
     }
     if (this.history.length > 0) {
       const h = this.history[this.historyHead];
-      for (let k = 0; k < h.length; k++) h[k] = 10 * Math.log10(this.spectrum[k] + 1e-20);
+      for (let k = 0; k < h.length; k++) h[k] = powerDb(this.spectrum[k]);
       this.historyHead = (this.historyHead + 1) % this.history.length;
     }
   }

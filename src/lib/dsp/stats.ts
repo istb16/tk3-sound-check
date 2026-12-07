@@ -60,6 +60,22 @@ export function powerDb(power: number): number {
   return 10 * Math.log10(power + 1e-20);
 }
 
+/** 算術平均。空なら 0 */
+export function mean(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  return values.reduce((a, b) => a + b, 0) / values.length;
+}
+
+/** 同じ長さのベクトルの、要素ごとの平均。空なら null */
+export function meanColumns(rows: readonly (readonly number[])[]): number[] | null {
+  if (rows.length === 0) return null;
+  const n = rows[0].length;
+  const out = new Array<number>(n).fill(0);
+  for (const r of rows) for (let i = 0; i < n; i++) out[i] += r[i];
+  for (let i = 0; i < n; i++) out[i] /= rows.length;
+  return out;
+}
+
 /**
  * 標準偏差（母集団・÷n）。
  *
@@ -68,9 +84,9 @@ export function powerDb(power: number): number {
  */
 export function stdev(values: number[]): number {
   if (values.length < 2) return 0;
-  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const m = mean(values);
   let sum = 0;
-  for (const v of values) sum += (v - mean) * (v - mean);
+  for (const v of values) sum += (v - m) * (v - m);
   return Math.sqrt(sum / values.length);
 }
 

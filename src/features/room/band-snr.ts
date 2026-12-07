@@ -16,7 +16,8 @@
  */
 
 import { BiquadCascade, bandpassRbj } from '../../lib/dsp/biquad.ts';
-import { OCTAVE_UPPER_RATIO } from '../../lib/dsp/octave.ts';
+import { bandsBelowNyquist } from '../../lib/dsp/octave.ts';
+import { clamp } from '../../lib/dsp/stats.ts';
 import { noiseFrameMask, snrFrameSize } from '../../lib/speech/estimators.ts';
 
 /** 出す帯域[Hz]。話し声の明瞭さを担う範囲。8k はスマホのマイクと検証素材で測れない */
@@ -40,7 +41,7 @@ export const BAND_SNR_MIN_DB = -10;
 
 /** サンプルレートで測れる帯域 */
 export function bandSnrBandsFor(sampleRate: number): number[] {
-  return BAND_SNR_CENTERS_HZ.filter((c) => c * OCTAVE_UPPER_RATIO <= sampleRate / 2);
+  return bandsBelowNyquist(BAND_SNR_CENTERS_HZ, sampleRate);
 }
 
 export class BandSnrMeter {
@@ -114,7 +115,7 @@ export class BandSnrMeter {
       const speech = sA / nA - noise;
       if (speech <= 0) return BAND_SNR_MIN_DB;
       const db = 10 * Math.log10(speech / noise);
-      return Math.max(BAND_SNR_MIN_DB, Math.min(BAND_SNR_MAX_DB, db));
+      return clamp(db, BAND_SNR_MIN_DB, BAND_SNR_MAX_DB);
     });
   }
 }

@@ -13,7 +13,7 @@
  * 集めて平均する（`ActiveWindow`）。
  */
 
-import { dbfs, maxAbs, percentile } from '../../lib/dsp/stats.ts';
+import { clamp, dbfs, maxAbs, mean, meanColumns, percentile } from '../../lib/dsp/stats.ts';
 import { PlaceCapture } from './place.ts';
 import { AWeightingFilter } from '../../lib/dsp/weighting.ts';
 import { FrameSplitter, RingWindow, SampleRing } from '../../lib/stream/frames.ts';
@@ -389,8 +389,8 @@ export function shapeOf(bandPowers: readonly number[]): number[] {
   const max = Math.max(...raw);
   if (!Number.isFinite(max)) return bandPowers.map(() => 0);
   const db = raw.map((v) => Math.max(v, max - SHAPE_FLOOR_DB));
-  const mean = db.reduce((a, b) => a + b, 0) / db.length;
-  return db.map((v) => v - mean);
+  const m = mean(db);
+  return db.map((v) => v - m);
 }
 
 /** 2つの形の距離[dB]。バンドごとの差の絶対値の平均 */
@@ -517,29 +517,12 @@ class ActiveWindow {
 
   clear(): void { this.items = []; }
 
-  meanPower(): number {
-    if (this.items.length === 0) return 0;
-    let s = 0;
-    for (const f of this.items) s += f.power;
-    return s / this.items.length;
-  }
+  meanPower(): number { return mean(this.items.map((f) => f.power)); }
 
-  meanPowerZ(): number {
-    if (this.items.length === 0) return 0;
-    let s = 0;
-    for (const f of this.items) s += f.powerZ;
-    return s / this.items.length;
-  }
+  meanPowerZ(): number { return mean(this.items.map((f) => f.powerZ)); }
 
   /** 窓に入っている有音フレームの平均バンドパワー。形の比較に使う */
-  meanBands(): number[] | null {
-    if (this.items.length === 0) return null;
-    const n = this.items[0].bands.length;
-    const out = new Array<number>(n).fill(0);
-    for (const f of this.items) for (let i = 0; i < n; i++) out[i] += f.bands[i];
-    for (let i = 0; i < n; i++) out[i] /= this.items.length;
-    return out;
-  }
+  meanBands(): number[] | null { return meanColumns(this.items.map((f) => f.bands)); }
 }
 
 // ==========================================================================
@@ -600,7 +583,6 @@ export const TREND_POINTS = 60;
  */
 export const TREND_BAND_K = 3.5;
 
-export { PLACE_EXTRA_RANGE_DB } from './place.ts';
 
 /**
  * 場所ごとの記録の1件。基準を取った場所から席を移り、**押してから先の声10秒ぶん**で
@@ -683,8 +665,7 @@ export function trendBaseline(points: readonly (number | null)[]): number | null
   let base = pick(points.slice(0, Math.max(0, points.length - TREND_RECENT_POINTS)));
   if (base.length < TREND_BASE_MIN_POINTS) base = pick(points);
   if (base.length === 0) return null;
-  const sorted = [...base].sort((a, b) => a - b);
-  return sorted[sorted.length >> 1];
+  return percentile(base, 0.5);
 }
 
 export interface MeterState {
@@ -824,6 +805,11 @@ export interface MeterState {
 
 /** 無音（完全な0）のときに返す下限。-Infinity を画面に出さないため */
 export const FLOOR_DB = -120;
+
+/** 平均パワー → dBFS。パワーが 0 以下なら `FLOOR_DB` */
+function powerLevelDb(power: number): number {
+  return power > 0 ? dbfs(Math.sqrt(power)) : FLOOR_DB;
+}
 
 /**
  * 窓が単一のレベルで満たされるまでに、あと何フレーム古い側が出ればよいかを返す。
@@ -1061,25 +1047,24 @@ export class VolumeMeter {
    */
   beginReference(): void {
     this.cancelPlace();
-    this.refCapturing = true;
-    this.refPowers = [];
-    this.refPowersZ = [];
-    this.refBands = [];
-    this.refAt = [];
+    this.resetReferenceCapture(true);
     this.reference = null;
-    this.heldDiffDb = null;
-    this.heldDiffZDb = null;
   }
 
   /** 基準を捨てる。測定中なら中止する */
   clearReference(): void {
     this.cancelPlace();
-    this.refCapturing = false;
+    this.resetReferenceCapture(false);
+    this.reference = null;
+  }
+
+  /** 基準を測るためにためたフレームを捨て、保持していた差も消す */
+  private resetReferenceCapture(capturing: boolean): void {
+    this.refCapturing = capturing;
     this.refPowers = [];
     this.refPowersZ = [];
     this.refBands = [];
     this.refAt = [];
-    this.reference = null;
     this.heldDiffDb = null;
     this.heldDiffZDb = null;
   }
@@ -1117,10 +1102,9 @@ export class VolumeMeter {
     if (ref === null || this.place === null) { this.cancelPlace(); return; }
     const got = this.place.push(levelDb, power, this.currentBands(), this.frames);
     if (got === null) return;
-    const mean = got.powers.reduce((a, b) => a + b, 0) / got.powers.length;
     this.placeResult = {
       seq: ++this.placeSeq,
-      diffDb: (mean > 0 ? dbfs(Math.sqrt(mean)) : FLOOR_DB) - ref.db,
+      diffDb: powerLevelDb(mean(got.powers)) - ref.db,
       uncertaintyDb: uncertaintyDb(this.spread(), this.uncertaintyK),
       unsettled: detectStep(got.powers, this.spread(), this.stepZ).stepDb !== 0,
       differentSound: shapeDistanceDb(shapeOf(got.meanBands), ref.shape) >= SHAPE_DISTANCE_DB,
@@ -1199,7 +1183,7 @@ export class VolumeMeter {
   private commitFrame(): void {
     const power  = this.pendingSum  / this.framer.frameSize;
     const powerZ = this.pendingSumZ / this.framer.frameSize;
-    const levelDb = power > 0 ? dbfs(Math.sqrt(power)) : FLOOR_DB;
+    const levelDb = powerLevelDb(power);
 
     const active = this.isActive(levelDb);
     this.gateHistory.push(levelDb);
@@ -1267,28 +1251,14 @@ export class VolumeMeter {
   }
 
   private finishReference(): void {
-    const mean  = this.refPowers.reduce((a, b) => a + b, 0)  / this.refPowers.length;
-    const meanZ = this.refPowersZ.reduce((a, b) => a + b, 0) / this.refPowersZ.length;
-
-    const nBands = this.refBands[0].length;
-    const bands = new Array<number>(nBands).fill(0);
-    for (const b of this.refBands) for (let i = 0; i < nBands; i++) bands[i] += b[i];
-    for (let i = 0; i < nBands; i++) bands[i] /= this.refBands.length;
-
     this.reference = {
-      db:  mean  > 0 ? dbfs(Math.sqrt(mean))  : FLOOR_DB,
-      zDb: meanZ > 0 ? dbfs(Math.sqrt(meanZ)) : FLOOR_DB,
-      shape: shapeOf(bands),
+      db:  powerLevelDb(mean(this.refPowers)),
+      zDb: powerLevelDb(mean(this.refPowersZ)),
+      shape: shapeOf(meanColumns(this.refBands)!),
       // 測ったフレームそのものに段差があれば、この基準は2つのレベルの混合である
       unsettled: detectStep(this.refPowers, this.spread(), this.stepZ).stepDb !== 0,
     };
-    this.refCapturing = false;
-    this.refPowers = [];
-    this.refPowersZ = [];
-    this.refBands = [];
-    this.refAt = [];
-    this.heldDiffDb = null;
-    this.heldDiffZDb = null;
+    this.resetReferenceCapture(false);
   }
 
   /**
@@ -1323,8 +1293,7 @@ export class VolumeMeter {
     // レベルが動いていなくても差が出る（実装したら、間が続くだけで保持が
     // 消えるようになった）。届いた側だけを見れば、それは起きない。
     if (this.postHoldPowers.length < POST_HOLD_MIN_FRAMES) return;
-    const mean = this.postHoldPowers.reduce((a, b) => a + b, 0) / this.postHoldPowers.length;
-    const now = mean > 0 ? dbfs(Math.sqrt(mean)) : FLOOR_DB;
+    const now = powerLevelDb(mean(this.postHoldPowers));
     if (now > FLOOR_DB && this.heldLeqDb > FLOOR_DB
         && Math.abs(now - this.heldLeqDb) >= STEP_DB) {
       this.heldDiffDb = null;
@@ -1340,8 +1309,7 @@ export class VolumeMeter {
   }
 
   private activeLeqDb(): number {
-    const m = this.active.meanPower();
-    return m > 0 ? dbfs(Math.sqrt(m)) : FLOOR_DB;
+    return powerLevelDb(this.active.meanPower());
   }
 
   /** いま差を出してよいか。出してよければ差を返す */
@@ -1358,11 +1326,9 @@ export class VolumeMeter {
     const distance = this.shapeDistance();
     if (distance !== null && distance >= SHAPE_DISTANCE_DB) return null;
 
-    const meanZ = this.active.meanPowerZ();
-    const leqZ  = meanZ > 0 ? dbfs(Math.sqrt(meanZ)) : FLOOR_DB;
     return {
       diffDb:  this.activeLeqDb() - this.reference.db,
-      diffZDb: leqZ - this.reference.zDb,
+      diffZDb: powerLevelDb(this.active.meanPowerZ()) - this.reference.zDb,
       uncertaintyDb: uncertaintyDb(this.spread(), this.uncertaintyK),
     };
   }
@@ -1394,8 +1360,8 @@ export class VolumeMeter {
 
     return {
       instantDb:  this.lastInstantDb,
-      leqDb:      meanPower  > 0 ? dbfs(Math.sqrt(meanPower))  : FLOOR_DB,
-      leqZDb:     meanPowerZ > 0 ? dbfs(Math.sqrt(meanPowerZ)) : FLOOR_DB,
+      leqDb:      powerLevelDb(meanPower),
+      leqZDb:     powerLevelDb(meanPowerZ),
       peakHoldDb: peak > 0 ? dbfs(peak) : FLOOR_DB,
       clipSeconds:     (this.clips.count((c) => c === 1) * FRAME_MS) / 1000,
       nearClipSeconds: (this.nearClips.count((c) => c === 1) * FRAME_MS) / 1000,
@@ -1448,5 +1414,5 @@ export class VolumeMeter {
 export function barRatio(db: number): number {
   const lo = -70;
   if (!Number.isFinite(db)) return 0;
-  return Math.min(1, Math.max(0, (db - lo) / (0 - lo)));
+  return clamp((db - lo) / (0 - lo), 0, 1);
 }
