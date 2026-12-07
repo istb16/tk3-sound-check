@@ -22,7 +22,7 @@
 import {
   BLOCK_SEC, ShortTermLoudness, gateForRange, LOUDNESS_FLOOR,
 } from '../../lib/dsp/loudness.ts';
-import { dbfs, percentileSorted } from '../../lib/dsp/stats.ts';
+import { clamp, dbfs, percentileSorted } from '../../lib/dsp/stats.ts';
 
 /**
  * 区間の数値を出すのに要る**ゲートを通った短時間ラウドネスの秒数**。
@@ -141,7 +141,7 @@ class Section {
     const histogram = new Array<number>(HIST_HI - HIST_LO).fill(0);
     for (const v of gated) {
       const i = Math.floor(v - median) - HIST_LO;
-      histogram[Math.max(0, Math.min(histogram.length - 1, i))]++;
+      histogram[clamp(i, 0, histogram.length - 1)]++;
     }
     return { n: this.n, speechSec, ready, medianLufs: median, lra, swell, thresholdAbove, peakAbove, histogram };
   }

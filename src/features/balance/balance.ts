@@ -18,7 +18,7 @@
 
 import { fft, hammingWindow } from '../../lib/dsp/fft.ts';
 import { percentile } from '../../lib/dsp/stats.ts';
-import { OCTAVE_LOWER_RATIO, OCTAVE_UPPER_RATIO } from '../../lib/dsp/octave.ts';
+import { OCTAVE_LOWER_RATIO, OCTAVE_UPPER_RATIO, bandsBelowNyquist } from '../../lib/dsp/octave.ts';
 
 /**
  * 出すオクターブバンド[Hz]。サンプルレートで測れる上限までに絞る。
@@ -115,7 +115,7 @@ export function standardOctaveDb(centerHz: number): number {
 
 /** サンプルレートで測れるバンド。上端がナイキストを超えるものは出さない */
 export function bandsFor(sampleRate: number): number[] {
-  return BAND_CENTERS_HZ.filter((c) => c * OCTAVE_UPPER_RATIO <= sampleRate / 2);
+  return bandsBelowNyquist(BAND_CENTERS_HZ, sampleRate);
 }
 
 /**
@@ -126,7 +126,7 @@ export function bandsFor(sampleRate: number): number[] {
  */
 export function shapeDiff(a: readonly number[], b: readonly number[]): number[] {
   const d = a.map((v, i) => v - b[i]);
-  const med = percentile([...d], 0.5);
+  const med = percentile(d, 0.5);
   return d.map((v) => v - med);
 }
 
@@ -250,7 +250,7 @@ export class BalanceMeter {
 
     this.gateHistory.push(db);
     if (this.gateHistory.length > this.gateCapacity) this.gateHistory.shift();
-    const threshold = percentile([...this.gateHistory], 0.95) - ACTIVE_RANGE_DB;
+    const threshold = percentile(this.gateHistory, 0.95) - ACTIVE_RANGE_DB;
     this.speaking = db >= threshold && total > 0;
 
     if (this.capturing === null || !this.speaking) return;

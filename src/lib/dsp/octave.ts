@@ -43,6 +43,11 @@ export function octaveBandOf(
   return null;
 }
 
+/** バンド表のうち、上端がナイキスト周波数を超えないもの（そのサンプルレートで測れるもの） */
+export function bandsBelowNyquist(centers: readonly number[], sampleRate: number): number[] {
+  return centers.filter((c) => c * OCTAVE_UPPER_RATIO <= sampleRate / 2);
+}
+
 /** バンド名の表示。1000以上は kHz にする（グライコの目盛りに合わせる） */
 export function formatOctaveBand(centerHz: number): string {
   return centerHz >= 1000 ? `${centerHz / 1000}k` : `${centerHz}`;

@@ -20,8 +20,9 @@
     VolumeMeter, barRatio, FLOOR_DB, ACTIVE_WINDOW_SEC,
     BAND_MISMATCH_DB, NEAR_CLIP_WARN_SEC, COARSE_BAND_DB,
     type BlockedBy, type HeldReading, type MeterState, type Reference,
-    type PlaceReading, type Trend, trendBaseline, trendComparable,
+    type PlaceReading, type Trend, trendBaseline, trendComparable, TREND_POINTS,
   } from './level.ts';
+  import { clamp } from '../../lib/dsp/stats.ts';
   import {
     REFERENCE_TOUCH_INTERVAL_MS,
     clearStoredReference, loadReference, saveReference, touchReference,
@@ -441,11 +442,11 @@
     const p = trend.points[trend.points.length - 1];
     return p === null || p === undefined || trendBase === null ? null : p - trendBase;
   });
-  const trendY = (dev: number): number => 50 - (Math.max(-TREND_RANGE_DB, Math.min(TREND_RANGE_DB, dev)) / TREND_RANGE_DB) * 50;
+  const trendY = (dev: number): number => 50 - (clamp(dev, -TREND_RANGE_DB, TREND_RANGE_DB) / TREND_RANGE_DB) * 50;
   /** 折れ線。声の途切れ（null）で線を切る */
   const trendPath = $derived.by(() => {
     if (trendBase === null) return '';
-    const n = 60;
+    const n = TREND_POINTS;
     let d = '';
     let pen = false;
     const offset = n - trend.points.length;
