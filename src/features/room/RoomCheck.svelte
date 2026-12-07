@@ -16,6 +16,8 @@
   import type { Lang } from '../../shell/i18n.ts';
   import { DEFAULT_STALL_MS, MonitorSession } from '../../lib/audio/session.svelte.ts';
   import { monitorErrorMsg } from '../common-text.ts';
+  import MonitorIdle from '../MonitorIdle.svelte';
+  import MonitorStalled from '../MonitorStalled.svelte';
   import { formatOctaveBand } from '../../lib/dsp/octave.ts';
   import { BAND_SNR_CALL_DB, BAND_SNR_MAX_DB, BAND_SNR_MIN_DB } from './band-snr.ts';
   import { T } from './i18n.ts';
@@ -106,28 +108,9 @@
 </script>
 
 {#if monitorState === 'stalled'}
-  <div class="narrow-wrap">
-    <div class="panel" role="alert">
-      <p class="panel-label stalled-label">{t.stalledTitle}</p>
-      <p class="note">{t.stalledBody}</p>
-      <button class="btn-primary" onclick={start}>{t.resumeBtn}</button>
-    </div>
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
-    </div>
-  </div>
+  <MonitorStalled {t} onresume={start} onstop={stop} />
 {:else if monitorState !== 'listening'}
-  <div class="narrow-wrap">
-    <div class="panel">
-      <p class="note">{t.note}</p>
-      {#if monitorState === 'error'}
-        <p class="error" role="alert">{errorMsg}</p>
-      {/if}
-      <button class="btn-primary" onclick={start} disabled={monitorState === 'starting'}>
-        {monitorState === 'error' ? t.retryBtn : t.startBtn}
-      </button>
-    </div>
-  </div>
+  <MonitorIdle {t} {monitorState} {errorMsg} onstart={start} />
 {:else}
   <div class="narrow-wrap">
     <div class="panel readout">
@@ -277,7 +260,6 @@
   .band-val { font-size: 0.78rem; font-weight: 700; color: var(--ink); text-align: right; }
   .band-row.low .band-val { color: var(--accent); }
 
-  .hint.left { text-align: left; }
 
   .metric { margin-top: 0.4rem; }
 
@@ -365,13 +347,4 @@
     color: var(--body);
   }
 
-  .passive {
-    margin-top: 0.35rem;
-    font-size: 0.68rem;
-    line-height: 1.5;
-    color: var(--muted);
-    text-align: left;
-  }
-
-  .actions { margin-top: 1.1rem; }
 </style>

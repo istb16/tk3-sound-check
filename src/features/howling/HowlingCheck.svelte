@@ -15,6 +15,8 @@
   import { DEFAULT_STALL_MS, MonitorSession } from '../../lib/audio/session.svelte.ts';
   import { T } from './i18n.ts';
   import { monitorErrorMsg } from '../common-text.ts';
+  import MonitorIdle from '../MonitorIdle.svelte';
+  import MonitorStalled from '../MonitorStalled.svelte';
   import { formatFrequency, ratio } from '../../lib/format.ts';
   import { formatOctaveBand } from '../../lib/dsp/octave.ts';
   import {
@@ -87,43 +89,23 @@
 </script>
 
 {#if monitorState === 'stalled'}
-  <div class="narrow-wrap">
-    <div class="panel" role="alert">
-      <p class="panel-label stalled-label">{t.stalledTitle}</p>
-      <p class="note">{t.stalledBody}</p>
-
-      {#if frozenEvents.length > 0}
-        <p class="section-label left">{t.frozenLabel}</p>
-        <ul class="events">
-          {#each frozenEvents as e (e.freqHz)}
-            <li>
-              <span class="ev-band">{bandLabel(e.bandHz)}</span>
-              <span class="ev-freq">{formatFrequency(e.freqHz)}</span>
-              <span class="ev-detail">{t.eventDetail(e.count, e.totalSeconds)}</span>
-            </li>
-          {/each}
-        </ul>
-        <p class="hint left">{t.frozenNote}</p>
-      {/if}
-
-      <button class="btn-primary" onclick={start}>{t.resumeBtn}</button>
-    </div>
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
-    </div>
-  </div>
+  <MonitorStalled {t} onresume={start} onstop={stop}>
+    {#if frozenEvents.length > 0}
+      <p class="section-label left">{t.frozenLabel}</p>
+      <ul class="events">
+        {#each frozenEvents as e (e.freqHz)}
+          <li>
+            <span class="ev-band">{bandLabel(e.bandHz)}</span>
+            <span class="ev-freq">{formatFrequency(e.freqHz)}</span>
+            <span class="ev-detail">{t.eventDetail(e.count, e.totalSeconds)}</span>
+          </li>
+        {/each}
+      </ul>
+      <p class="hint left">{t.frozenNote}</p>
+    {/if}
+  </MonitorStalled>
 {:else if monitorState !== 'listening'}
-  <div class="narrow-wrap">
-    <div class="panel">
-      <p class="note">{t.note}</p>
-      {#if monitorState === 'error'}
-        <p class="error" role="alert">{errorMsg}</p>
-      {/if}
-      <button class="btn-primary" onclick={start} disabled={monitorState === 'starting'}>
-        {monitorState === 'error' ? t.retryBtn : t.startBtn}
-      </button>
-    </div>
-  </div>
+  <MonitorIdle {t} {monitorState} {errorMsg} onstart={start} />
 {:else}
   <div class="narrow-wrap">
     <div class="panel readout" class:alert={readout.ringing}>
@@ -225,7 +207,6 @@
   .slash { font-size: 1.2rem; color: var(--muted); margin: 0 0.2rem; }
   .freq  { font-size: 1.6rem; }
 
-  .hint.left { text-align: left; }
 
   .warn {
     margin-top: 0.7rem;
@@ -317,13 +298,4 @@
   .ev-detail { font-size: 0.7rem; color: var(--muted); }
   .ev-ago { margin-left: auto; font-size: 0.7rem; color: var(--muted); }
 
-  .passive {
-    margin-top: 0.35rem;
-    font-size: 0.68rem;
-    line-height: 1.5;
-    color: var(--muted);
-    text-align: left;
-  }
-
-  .actions { margin-top: 1.1rem; }
 </style>

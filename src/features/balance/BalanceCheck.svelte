@@ -15,6 +15,8 @@
   import { formatOctaveBand } from '../../lib/dsp/octave.ts';
   import { formatSigned } from '../../lib/format.ts';
   import { monitorErrorMsg } from '../common-text.ts';
+  import MonitorIdle from '../MonitorIdle.svelte';
+  import MonitorStalled from '../MonitorStalled.svelte';
   import { T } from './i18n.ts';
   import {
     BalanceMeter, CALL_DB, CALLABLE_BANDS_HZ, STANDARD_CALL_DB,
@@ -111,28 +113,9 @@
 {/snippet}
 
 {#if monitorState === 'stalled'}
-  <div class="narrow-wrap">
-    <div class="panel" role="alert">
-      <p class="panel-label stalled-label">{t.stalledTitle}</p>
-      <p class="note">{t.stalledBody}</p>
-      <button class="btn-primary" onclick={start}>{t.resumeBtn}</button>
-    </div>
-    <div class="actions">
-      <button class="btn-quiet" onclick={stop}>{t.stopBtn}</button>
-    </div>
-  </div>
+  <MonitorStalled {t} onresume={start} onstop={stop} />
 {:else if monitorState !== 'listening' || readout === null}
-  <div class="narrow-wrap">
-    <div class="panel">
-      <p class="note">{t.note}</p>
-      {#if monitorState === 'error'}
-        <p class="error" role="alert">{errorMsg}</p>
-      {/if}
-      <button class="btn-primary" onclick={start} disabled={monitorState === 'starting'}>
-        {monitorState === 'error' ? t.retryBtn : t.startBtn}
-      </button>
-    </div>
-  </div>
+  <MonitorIdle {t} {monitorState} {errorMsg} onstart={start} />
 {:else}
   <div class="narrow-wrap">
     <div class="panel readout">
@@ -222,7 +205,6 @@
 {/if}
 
 <style>
-  .hint.left { text-align: left; }
   .hint.ok { color: var(--ink); font-weight: 700; }
 
   .step { margin-top: 0.9rem; text-align: left; }
@@ -323,13 +305,4 @@
   .f-main { display: block; font-size: 0.85rem; font-weight: 800; color: var(--ink); }
   .f-hint { display: block; margin-top: 0.15rem; font-size: 0.74rem; color: var(--body); }
 
-  .passive {
-    margin-top: 0.35rem;
-    font-size: 0.68rem;
-    line-height: 1.5;
-    color: var(--muted);
-    text-align: left;
-  }
-
-  .actions { margin-top: 1.1rem; }
 </style>
