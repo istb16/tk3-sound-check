@@ -59,6 +59,35 @@ describe('ダイナミクスチェック — 区間', () => {
     expect(th[0]).toBeLessThan(th[1]);
   });
 
+  it('過去の位置で区切ると、その後の声が次の区間に移る（話者の交代に後から気づいたとき）', () => {
+    const m = new DynamicsMeter(SR);
+    feed(m, talk(MIN_SECTION_SEC * 1.4, 1));
+    const at = m.blockCount;
+    feed(m, talk(MIN_SECTION_SEC * 1.4, 2, { gain: Math.pow(10, -6 / 20) }));
+    // 6dB 小さい声の途中まで来てから、替わったところ（at）まで戻って区切る
+    m.splitAt(at);
+    const [a, b] = m.state.sections;
+    expect(m.state.sections.length).toBe(2);
+    expect(a.ready && b.ready).toBe(true);
+    expect(b.medianLufs! - a.medianLufs!).toBeGreaterThan(-7);
+    expect(b.medianLufs! - a.medianLufs!).toBeLessThan(-5);
+    // その後の声は次の区間に入り続ける
+    const before = m.state.sections[1].speechSec;
+    feed(m, talk(5, 3));
+    expect(m.state.sections[1].speechSec).toBeGreaterThan(before);
+  });
+
+  it('戻る位置が区間の頭より前なら区間を増やさない', () => {
+    const m = new DynamicsMeter(SR);
+    feed(m, talk(MIN_SECTION_SEC * 1.4, 1));
+    m.split();
+    feed(m, talk(MIN_SECTION_SEC * 1.4, 2));
+    m.splitAt(0);
+    const st = m.state.sections;
+    expect(st.length).toBe(2);
+    expect(st[1].ready).toBe(true);
+  });
+
   it('声の無いうちに区切り直しても区間は増えない', () => {
     const m = new DynamicsMeter(SR);
     m.split();
