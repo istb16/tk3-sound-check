@@ -110,9 +110,9 @@ export const GUIDE: Record<Lang, GuideText> = {
       },
       dynamics: {
         when: ['話し手ごとの大きさの差を揃えたい', 'コンプを掛けるか、どこから掛けるかを決めたい'],
-        steps: ['話している間に聞き続ける（声60秒で数値が出る）', '話し手が替わったら・コンプを入れたら「区切る」', '区間どうしの差と、声の山の高さを比べる'],
+        steps: ['話している間に聞き続ける（声60秒で数値が出る）', '話し手が替わったら・コンプを入れたら「区切る」。「話者が替わったようです」と出たら、押せば替わったところまで戻って区切れる', '区間どうしの差と、声の山の高さを比べる'],
         read: ['区間の差が 2 LU 以上なら、話者ごとのゲインかコンプで揃える材料', '閾値の目安は「ふだんの声 +X dB」。卓のメーターでふだんの声を読み、そこに足す'],
-        cannot: ['ratio などの設定値を言い当てること', '話者の交代の自動検出'],
+        cannot: ['ratio などの設定値を言い当てること', '話者の交代を漏れなく見つけること（声の似た人どうしは3割ほど見落とし、気づくのは十数秒後。自動では区切らない）'],
       },
     },
   },
@@ -192,9 +192,9 @@ export const GUIDE: Record<Lang, GuideText> = {
       },
       dynamics: {
         when: ['You want to even out the level between talkers', 'You are deciding whether and where to compress'],
-        steps: ['Keep listening while someone talks (numbers after 60 s of voice)', 'Press "Split" when the talker changes or you insert a compressor', 'Compare the sections and the height of the voice peaks'],
+        steps: ['Keep listening while someone talks (numbers after 60 s of voice)', 'Press "Split" when the talker changes or you insert a compressor. If "The speaker seems to have changed" appears, its button splits back at the point of the change', 'Compare the sections and the height of the voice peaks'],
         read: ['A difference of 2 LU or more between sections is material for per-talker gain or a compressor', 'The threshold guide is "usual voice + X dB": read the usual voice on the desk meter and add X'],
-        cannot: ['Guessing settings such as the ratio', 'Detecting talker changes automatically'],
+        cannot: ['Guessing settings such as the ratio', 'Catching every talker change (it misses about three in ten changes between similar voices, notices 10–15 s late, and never splits on its own)'],
       },
     },
   },

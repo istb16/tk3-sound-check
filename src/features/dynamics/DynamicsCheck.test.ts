@@ -6,6 +6,26 @@ vi.mock('../../lib/audio/capture.ts', () => ({
   startMonitor: vi.fn(),
 }));
 
+/**
+ * 話者の交代の検出器は差し替える（検出そのものは speaker-change.test.ts と
+ * validation/speaker-change.ts が見る）。`speakerAt` を入れると、次に声が来たときに
+ * 「その時刻[秒]で替わった」と言う
+ */
+const fakeSpeaker = vi.hoisted(() => ({ at: null as number | null }));
+vi.mock('../../lib/speech/speaker-change.ts', () => ({
+  SpeakerChangeDetector: class {
+    changes: number[] = [];
+    changeStarts: number[] = [];
+    push(): void {
+      if (fakeSpeaker.at !== null) {
+        this.changes.push(fakeSpeaker.at + 12);
+        this.changeStarts.push(fakeSpeaker.at);
+        fakeSpeaker.at = null;
+      }
+    }
+  },
+}));
+
 import DynamicsCheck from './DynamicsCheck.svelte';
 import { startMonitor } from '../../lib/audio/capture.ts';
 import { swayingTalk } from '../../test-support/signals.ts';
@@ -42,7 +62,7 @@ async function startListening(): Promise<void> {
   await vi.waitFor(() => { if (!feed) throw new Error('not started'); });
 }
 
-beforeEach(() => { document.body.innerHTML = ''; feed = null; vi.clearAllMocks(); });
+beforeEach(() => { document.body.innerHTML = ''; feed = null; fakeSpeaker.at = null; vi.clearAllMocks(); });
 afterEach(() => { if (app) { unmount(app); app = null; } document.body.innerHTML = ''; });
 
 describe('ダイナミクスチェック — 画面', () => {
@@ -105,5 +125,34 @@ describe('ダイナミクスチェック — 画面', () => {
     await startListening();
     await page.getByRole('button', { name: '停止' }).click();
     expect(stopSpy).toHaveBeenCalled();
+  });
+});
+
+describe('ダイナミクスチェック — 話者の交代（#28 の候補4）', () => {
+  it('替わったようだと知らせ、押せば替わったところまで戻って区切る。自動では区切らない', async () => {
+    await startListening();
+    feedAll(talk(1));
+    const at = talk(1).length / SR;
+    fakeSpeaker.at = at;
+    feedAll(talk(2, -6));
+    await expect.element(page.getByText('話者が替わったようです')).toBeVisible();
+    // 知らせただけでは区間は1つのまま
+    expect(document.body.textContent).not.toContain('区間2');
+    await page.getByRole('button', { name: '替わったところで区切る' }).click();
+    await expect.element(page.getByText('話者が替わったようです')).not.toBeInTheDocument();
+    // 戻って区切ったので、後の声は区間 2 に入っていて、どちらも数値が出ている
+    await expect.element(page.getByText(/区間2（いま測っている区間）/)).toBeVisible();
+    const stats = (): string => document.body.textContent ?? '';
+    expect(stats()).not.toMatch(/数値が出るまで 声 あと/);
+  });
+
+  it('閉じれば知らせを消すだけで区切らない', async () => {
+    await startListening();
+    fakeSpeaker.at = 1;
+    feedAll(talk(1));
+    await expect.element(page.getByText('話者が替わったようです')).toBeVisible();
+    await page.getByRole('button', { name: '閉じる' }).click();
+    await expect.element(page.getByText('話者が替わったようです')).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('区間2');
   });
 });

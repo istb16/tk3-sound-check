@@ -102,10 +102,23 @@ export const HIST_HI = 10;
 
 class Section {
   readonly n: number;
-  readonly shortTerm: number[] = [];
-  readonly momentary: number[] = [];
-  readonly peaks: number[] = [];
+  shortTerm: number[] = [];
+  momentary: number[] = [];
+  peaks: number[] = [];
+  /** 上の3つの各値が何番目のブロックのものか（途中で区切り直すため） */
+  shortTermAt: number[] = [];
+  momentaryAt: number[] = [];
+  peaksAt: number[] = [];
   constructor(n: number) { this.n = n; }
+
+  /** `block` 番目以降を取り出して、この区間からは外す */
+  takeFrom(block: number, into: Section): void {
+    const cut = (at: number[]) => { let i = at.length; while (i > 0 && at[i - 1] >= block) i--; return i; };
+    const a = cut(this.shortTermAt), b = cut(this.momentaryAt), c = cut(this.peaksAt);
+    into.shortTerm = this.shortTerm.splice(a); into.shortTermAt = this.shortTermAt.splice(a);
+    into.momentary = this.momentary.splice(b); into.momentaryAt = this.momentaryAt.splice(b);
+    into.peaks = this.peaks.splice(c); into.peaksAt = this.peaksAt.splice(c);
+  }
 
   stats(): SectionStats {
     const gated = gateForRange(this.shortTerm);
@@ -167,12 +180,13 @@ export class DynamicsMeter {
 
   push(chunk: Float32Array): boolean {
     return this.st.push(chunk, ({ shortTerm, momentary, peak }) => {
-      this.blocks++;
+      const b = this.blocks++;
       this.last = shortTerm;
       const cur = this.sections[this.sections.length - 1];
-      if (shortTerm !== null && shortTerm > LOUDNESS_FLOOR) cur.shortTerm.push(shortTerm);
-      if (momentary !== null && momentary > LOUDNESS_FLOOR) cur.momentary.push(momentary);
+      if (shortTerm !== null && shortTerm > LOUDNESS_FLOOR) { cur.shortTerm.push(shortTerm); cur.shortTermAt.push(b); }
+      if (momentary !== null && momentary > LOUDNESS_FLOOR) { cur.momentary.push(momentary); cur.momentaryAt.push(b); }
       cur.peaks.push(peak);
+      cur.peaksAt.push(b);
     });
   }
 
@@ -187,6 +201,26 @@ export class DynamicsMeter {
       return;
     }
     this.sections.push(new Section(++this.seq));
+    if (this.sections.length > MAX_SECTIONS) this.sections.shift();
+  }
+
+  /**
+   * 過去のブロックの位置で区切る（話者が替わったようだと分かったのは十数秒後なので、
+   * 替わったところまで戻って区切る、#28 の候補4）。`block` 番目以降が次の区間に入る。
+   * いまの区間の頭より前なら、ふつうの区切りと同じ
+   */
+  splitAt(block: number): void {
+    const cur = this.sections[this.sections.length - 1];
+    if (cur.shortTerm.length === 0) { this.split(); return; }
+    const next = new Section(this.seq + 1);
+    cur.takeFrom(block, next);
+    if (cur.shortTerm.length === 0) {
+      // 戻った先が区間の頭より前: 区間の全部が次の話者。番号は変えずにそのまま続ける
+      next.takeFrom(-Infinity, cur);
+      return;
+    }
+    this.seq++;
+    this.sections.push(next);
     if (this.sections.length > MAX_SECTIONS) this.sections.shift();
   }
 

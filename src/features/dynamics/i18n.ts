@@ -53,6 +53,11 @@ export type DynamicsText = MonitorText & {
   roomNote: string;
   passiveNote: string;
   aboutLabel: string;
+  speakerHint: string;
+  speakerHintNote: string;
+  speakerSplitBtn: string;
+  speakerDismissBtn: string;
+  speakerAbout: string;
 };
 
 export const T: Record<Lang, DynamicsText> = {
@@ -115,6 +120,11 @@ export const T: Record<Lang, DynamicsText> = {
       '区間の差・揺れ・山の高さは ±1 LU 以内で読めました。ピークと閾値の目安は 1 dB ほど低く出ます。',
     passiveNote: 'このツールは音を出しません。聞いているだけです。',
     aboutLabel: 'この数字について',
+    speakerHint: '話者が替わったようです',
+    speakerHintNote: '替わったところまで戻って区切れます。違っていれば閉じてください。',
+    speakerSplitBtn: '替わったところで区切る',
+    speakerDismissBtn: '閉じる',
+    speakerAbout: '「話者が替わったようです」は声色の変化で出します。気づくのは替わってから十数秒後で、声の似た人どうしの交代は3割ほど見落とします。同じ人でも、マイクとの距離やEQを大きく変えると出ることがあります。自動では区切りません。',
     errorFailed: (msg) => `測定を開始できませんでした: ${msg}`,
   },
 
@@ -179,6 +189,11 @@ export const T: Record<Lang, DynamicsText> = {
       'guide read about 1 dB low.',
     passiveNote: 'This tool never plays sound. It only listens.',
     aboutLabel: 'About these numbers',
+    speakerHint: 'The speaker seems to have changed',
+    speakerHintNote: 'You can split back at the point where it changed. Close this if it is wrong.',
+    speakerSplitBtn: 'Split where it changed',
+    speakerDismissBtn: 'Close',
+    speakerAbout: '"The speaker seems to have changed" comes from a change in voice colour. It appears about ten to fifteen seconds after the change, and misses about three in ten changes between similar voices. It can also appear for the same person if the mic distance or EQ changes a lot. It never splits on its own.',
     errorFailed: (msg) => `Could not start measuring: ${msg}`,
   },
 };

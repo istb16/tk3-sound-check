@@ -120,14 +120,21 @@ export class SpeakerChangeDetector {
   private readonly rangeDb: number;
   private readonly firstCep: number;
 
-  private pending: number[] = [];
+  private pending = new Float32Array(0);
   private energies: number[] = [];
   private rows: Float64Array[] = [];
+  /** 各行（声のフレーム）の時刻[秒] */
+  private rowTimes: number[] = [];
   private sinceEval = 0;
   private streak = 0;
   private framesSeen = 0;
   /** 言った交代の時刻[秒]（入力の頭から） */
   readonly changes: number[] = [];
+  /**
+   * 交代が起きたと見られる時刻[秒]。後半の最初の声のフレーム。`changes` と同じ順序。
+   * 言うのは十数秒後なので、区切るときはここまで戻る
+   */
+  readonly changeStarts: number[] = [];
   /** 直近の ΔBIC（表示・検証用） */
   lastDeltaBic: number | null = null;
 
@@ -169,16 +176,18 @@ export class SpeakerChangeDetector {
   }
 
   push(chunk: Float32Array): void {
-    for (const v of chunk) this.pending.push(v);
+    const buf = new Float32Array(this.pending.length + chunk.length);
+    buf.set(this.pending);
+    buf.set(chunk, this.pending.length);
     let off = 0;
-    while (off + this.frameLen <= this.pending.length) {
-      this.frame(this.pending, off);
+    while (off + this.frameLen <= buf.length) {
+      this.frame(buf, off);
       off += this.hop;
     }
-    this.pending = this.pending.slice(off);
+    this.pending = buf.slice(off);
   }
 
-  private frame(buf: number[], off: number): void {
+  private frame(buf: Float32Array, off: number): void {
     this.framesSeen++;
     const re = new Float32Array(this.fftSize);
     const im = new Float32Array(this.fftSize);
@@ -212,7 +221,8 @@ export class SpeakerChangeDetector {
       row[c] = s;
     }
     this.rows.push(row);
-    if (this.rows.length > 2 * this.n) this.rows.shift();
+    this.rowTimes.push((this.framesSeen - 1) * this.hopSec);
+    if (this.rows.length > 2 * this.n) { this.rows.shift(); this.rowTimes.shift(); }
     if (++this.sinceEval >= EVAL_EVERY && this.rows.length === 2 * this.n) {
       this.sinceEval = 0;
       this.evaluate();
@@ -226,8 +236,10 @@ export class SpeakerChangeDetector {
     else this.streak = 0;
     if (this.streak >= this.confirm) {
       this.changes.push(this.framesSeen * this.hopSec);
+      this.changeStarts.push(this.rowTimes[this.n]);
       // 後半（新しい話者らしい側）だけ残して数え直す
       this.rows = this.rows.slice(this.n);
+      this.rowTimes = this.rowTimes.slice(this.n);
       this.streak = 0;
     }
   }

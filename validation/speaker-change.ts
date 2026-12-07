@@ -39,9 +39,11 @@ function concat(a: Float32Array, b: Float32Array): Float32Array {
   return out;
 }
 
+let lastStarts: number[] = [];
 function detect(x: Float32Array, opts: { windowSec: number; lambda: number; confirm: number; rangeDb?: number; firstCep?: number }): number[] {
   const d = new SpeakerChangeDetector(SR, opts);
   for (let i = 0; i + CHUNK <= x.length; i += CHUNK) d.push(x.subarray(i, i + CHUNK));
+  lastStarts = [...d.changeStarts];
   return d.changes;
 }
 
@@ -59,10 +61,10 @@ function operated(x: Float32Array, kind: 'level' | 'lowcut'): Float32Array {
   return out;
 }
 
-interface Result { falseLevel: number; falseLowcut: number; falseSame: number; sameHours: number; hits: number; pairs: number; falsePre: number; latencies: number[]; missed: string[]; }
+interface Result { falseLevel: number; falseLowcut: number; falseSame: number; sameHours: number; hits: number; pairs: number; falsePre: number; latencies: number[]; startErr: number[]; missed: string[]; }
 
 function evaluate(speakers: readonly string[], room: Room, opts: { windowSec: number; lambda: number; confirm: number; rangeDb?: number; firstCep?: number }, cache: Map<string, Float32Array>): Result {
-  const r: Result = { falseLevel: 0, falseLowcut: 0, falseSame: 0, sameHours: 0, hits: 0, pairs: 0, falsePre: 0, latencies: [], missed: [] };
+  const r: Result = { falseLevel: 0, falseLowcut: 0, falseSame: 0, sameHours: 0, hits: 0, pairs: 0, falsePre: 0, latencies: [], startErr: [], missed: [] };
   const get = (key: string, make: () => Float32Array) => {
     if (!cache.has(key)) cache.set(key, make());
     return cache.get(key)!;
@@ -85,8 +87,9 @@ function evaluate(speakers: readonly string[], room: Room, opts: { windowSec: nu
     const c = detect(x, opts);
     r.pairs++;
     if (c.some((t) => t < change)) r.falsePre++;
-    const hit = c.find((t) => t >= change && t <= change + HIT_WITHIN_SEC);
-    if (hit !== undefined) { r.hits++; r.latencies.push(hit - change); } else r.missed.push(`${a}→${b}`);
+    const k = c.findIndex((t) => t >= change && t <= change + HIT_WITHIN_SEC);
+    const hit = k >= 0 ? c[k] : undefined;
+    if (hit !== undefined) { r.hits++; r.latencies.push(hit - change); r.startErr.push(lastStarts[k] - change); } else r.missed.push(`${a}→${b}`);
   }));
   return r;
 }
@@ -95,10 +98,10 @@ const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
 const med = (a: number[]) => { const s = [...a].sort((p, q) => p - q); return s.length ? s[s.length >> 1].toFixed(1) : '—'; };
 
 function line(label: string, room: Room, r: Result): string {
-  return `| ${label} | ${room === 'dry' ? '素の声' : 'ホール'} | ${r.falseSame}（${(r.falseSame / r.sameHours).toFixed(1)}/時） | ${r.falseLevel} / ${r.falseLowcut} | ${r.falsePre}/${r.pairs} | ${pct(r.hits / r.pairs)}（${r.hits}/${r.pairs}） | ${med(r.latencies)} / ${r.latencies.length ? Math.max(...r.latencies).toFixed(1) : '—'} |`;
+  return `| ${label} | ${room === 'dry' ? '素の声' : 'ホール'} | ${r.falseSame}（${(r.falseSame / r.sameHours).toFixed(1)}/時） | ${r.falseLevel} / ${r.falseLowcut} | ${r.falsePre}/${r.pairs} | ${pct(r.hits / r.pairs)}（${r.hits}/${r.pairs}） | ${med(r.latencies)} / ${r.latencies.length ? Math.max(...r.latencies).toFixed(1) : '—'} | ${med(r.startErr)} / ${r.startErr.length ? Math.max(...r.startErr.map(Math.abs)).toFixed(1) : '—'} |`;
 }
 
-const HEAD = '| 設定 | 部屋 | 続きで言った回数 | 同じ話者で +6dB / ローカット | 交代の前に言った組 | 交代を言えた組 | 遅れ 中央 / 最悪[秒] |\n|---|---|---|---|---|---|---|';
+const HEAD = '| 設定 | 部屋 | 続きで言った回数 | 同じ話者で +6dB / ローカット | 交代の前に言った組 | 交代を言えた組 | 遅れ 中央 / 最悪[秒] | 戻る位置のずれ 中央 / 最悪[秒] |\n|---|---|---|---|---|---|---|---|';
 
 const args = parseArgs(process.argv.slice(2));
 requireVctk();

@@ -13,6 +13,8 @@
   import type { Lang } from '../../shell/i18n.ts';
   import { DEFAULT_STALL_MS, MonitorSession } from '../../lib/audio/session.svelte.ts';
   import { formatSigned } from '../../lib/format.ts';
+  import { BLOCK_SEC } from '../../lib/dsp/loudness.ts';
+  import { SpeakerChangeDetector } from '../../lib/speech/speaker-change.ts';
   import { monitorErrorMsg } from '../common-text.ts';
   import { T } from './i18n.ts';
   import {
@@ -33,13 +35,40 @@
   /** 画面の更新は 0.5 秒ごと。毎ブロック（0.1 秒）並べ替えると端末が重い */
   let lastPaint = 0;
 
+  /**
+   * 話者の交代の検出（#28 の候補4、`validation/speaker-change.md`）。**知らせるだけで、
+   * 自動では区切らない**。区切るたびに作り直し、いまの区間の中だけを比べる。
+   * 交代に気づくのは十数秒後なので、区切るときは替わったところ（ブロックの番号）まで戻る。
+   */
+  let speaker: SpeakerChangeDetector | null = null;
+  /** 検出器を作った時点の、解析器のブロック数（検出器の時刻をブロックの番号に直す） */
+  let speakerBase = 0;
+  let speakerSeen = 0;
+  /** 替わったと見られるブロックの番号。null なら知らせていない */
+  let speakerHint = $state<number | null>(null);
+
+  function newSpeaker(sampleRate: number): void {
+    speaker = new SpeakerChangeDetector(sampleRate);
+    speakerBase = meter?.blockCount ?? 0;
+    speakerSeen = 0;
+    speakerHint = null;
+  }
+
   const session = new MonitorSession({
     onStart: ({ sampleRate }) => {
       if (meter && meter.sampleRate === sampleRate) meter.resume();
-      else meter = new DynamicsMeter(sampleRate);
+      else { meter = new DynamicsMeter(sampleRate); speaker = null; }
+      if (!speaker) newSpeaker(sampleRate);
       readout = meter.state;
     },
     onChunk: (chunk) => {
+      if (speaker) {
+        speaker.push(chunk);
+        if (speaker.changes.length > speakerSeen) {
+          speakerSeen = speaker.changes.length;
+          speakerHint = speakerBase + Math.round(speaker.changeStarts[speakerSeen - 1] / BLOCK_SEC);
+        }
+      }
       if (!meter?.push(chunk)) return;
       // 集計（並べ替え）は state を読むたびに走るので、間引く判定には blockCount を使う。
       // 以前は判定のために毎チャンク state を読み、間引きが効いていなかった（コードレビューで発覚）
@@ -50,7 +79,7 @@
     },
     onStop: (reason) => {
       readout = null;
-      if (reason === 'user') { meter = null; lastPaint = 0; }
+      if (reason === 'user') { meter = null; lastPaint = 0; speaker = null; speakerHint = null; }
     },
     stallMs: DEFAULT_STALL_MS,
     wakeLock: true,
@@ -64,8 +93,26 @@
   onMount(start);
   onDestroy(() => session.dispose());
 
-  function split(): void { meter?.split(); if (meter) readout = meter.state; }
-  function reset(): void { meter?.reset(); if (meter) readout = meter.state; }
+  function split(): void {
+    if (!meter) return;
+    meter.split();
+    newSpeaker(meter.sampleRate);
+    readout = meter.state;
+  }
+  function reset(): void {
+    if (!meter) return;
+    meter.reset();
+    newSpeaker(meter.sampleRate);
+    readout = meter.state;
+  }
+  /** 知らせた交代のところまで戻って区切る */
+  function splitAtChange(): void {
+    if (!meter || speakerHint === null) return;
+    meter.splitAt(speakerHint);
+    newSpeaker(meter.sampleRate);
+    readout = meter.state;
+  }
+  const dismissSpeaker = (): void => { speakerHint = null; };
 
   const r1 = (v: number): string => (Math.round(v * 2) / 2).toFixed(1);
   const sig = (v: number): string => formatSigned(Math.round(v * 2) / 2);
@@ -158,6 +205,17 @@
           <button class="btn-primary" onclick={split}>{t.splitBtn}</button>
           <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
         </div>
+        {#if speakerHint !== null}
+          <!-- 交代は知らせるだけ。区切るかは人が決める（空振りは見落としより重い） -->
+          <div class="speaker-hint" role="status">
+            <p class="speaker-title">{t.speakerHint}</p>
+            <p class="passive">{t.speakerHintNote}</p>
+            <div class="primary-actions">
+              <button class="btn-primary" onclick={splitAtChange}>{t.speakerSplitBtn}</button>
+              <button class="btn-quiet stop" onclick={dismissSpeaker}>{t.speakerDismissBtn}</button>
+            </div>
+          </div>
+        {/if}
         {#if !current.ready}
           <p class="need" role="status">{t.needMore(MIN_SECTION_SEC - current.speechSec)}</p>
         {:else}
@@ -250,6 +308,7 @@
       <details class="about">
         <summary>{t.aboutLabel}</summary>
         <p class="passive">{t.splitHint}</p>
+        <p class="passive">{t.speakerAbout}</p>
         <p class="passive"><strong>{t.lraLabel}</strong>: {t.lraHint}</p>
         <p class="passive"><strong>{t.swellLabel}</strong>: {t.swellHint}</p>
         <p class="passive"><strong>{t.peakLabel}</strong>: {t.peakHint}</p>
@@ -363,4 +422,10 @@
   }
 
   .actions { margin-top: 1.1rem; }
+  .speaker-hint {
+    margin-top: 0.8rem; padding: 0.7rem 0.8rem;
+    border: 1px solid var(--accent, var(--line)); border-radius: 10px; text-align: left;
+  }
+  .speaker-title { margin: 0; font-weight: 700; }
+  .speaker-hint .passive { margin-top: 0.3rem; }
 </style>
