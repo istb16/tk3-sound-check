@@ -1,61 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { estimateLevel, estimateReverb, estimateSnr } from './estimators.ts';
+import { decayingBursts, signedRng as rng } from '../../test-support/signals.ts';
 
 const SR = 16000;
 /** 製品のマイク録音のサンプルレート。コーパスの16kHzとは分解能が3倍違う */
 const MIC_SR = 48000;
-
-/** 決定的な擬似乱数 (mulberry32)。テストを再現可能にする */
-function rng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
-  };
-}
-
-/**
- * 発話バーストと、既知の減衰率を持つ残響尾を並べた信号。
- *
- * 実際のインパルス応答の畳み込みはブラウザテストには重すぎるので、
- * 減衰エンベロープを直接合成して推定器の中核（減衰率の直線近似）を検証する。
- * 振幅は rt60Sec 秒で -60dB に達する。
- */
-function decayingBursts(
-  rt60Sec: number,
-  opts: {
-    bursts?: number; burstSec?: number; pauseSec?: number;
-    amp?: number; floorDb?: number; sampleRate?: number;
-  } = {},
-): Float32Array {
-  const {
-    bursts = 6, burstSec = 0.4, pauseSec = 0.7, amp = 0.1, floorDb = -60, sampleRate = SR,
-  } = opts;
-  const total = Math.floor((burstSec + pauseSec) * bursts * sampleRate);
-  const data = new Float32Array(total);
-  const rnd = rng(12345);
-  const decay = Math.log(1000) / rt60Sec; // 振幅が rt60 秒で 1/1000
-
-  let pos = 0;
-  for (let b = 0; b < bursts; b++) {
-    const burstLen = Math.floor(burstSec * sampleRate);
-    for (let i = 0; i < burstLen && pos < total; i++, pos++) data[pos] = amp * rnd();
-
-    const tailLen = Math.floor(pauseSec * sampleRate);
-    for (let i = 0; i < tailLen && pos < total; i++, pos++) {
-      data[pos] = amp * Math.exp(-decay * (i / sampleRate)) * rnd();
-    }
-  }
-
-  // 現実的なノイズフロア（デジタル無音と誤検出されない程度）
-  const floor = Math.pow(10, floorDb / 20);
-  const rnd2 = rng(999);
-  for (let i = 0; i < total; i++) data[i] += floor * rnd2();
-  return data;
-}
 
 /** 発話バースト＋無音。ノイズを足さない素の状態 */
 function burstsWithSilence(amp = 0.1, bursts = 6): Float32Array {
