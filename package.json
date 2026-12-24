@@ -24,13 +24,13 @@
     "@vitest/browser": "^5.1.2",
     "@vitest/browser-playwright": "^5.1.2",
     "onnxruntime-node": "^1.31.1",
-    "playwright": "^1.66.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.3",
+    "playwright": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
   "dependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "svelte": "^5.61.0"
+    "svelte": "^5.63.0"
   }
 }
