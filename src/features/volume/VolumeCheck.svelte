@@ -540,14 +540,11 @@
              「上がった」と断言する見た目にすると、注意書きより先に色のほうが読まれる。
              誤差幅の中も同じ——揺れと見分けがつかないものを上がった・下がったと言わない -->
         {#if withinBand}
-          <p class="big big-word" class:settling={tentative}>{t.noChangeTitle}</p>
+          <p class={['big big-word', { settling: tentative }]}>{t.noChangeTitle}</p>
           <p class="band-width">{t.withinUncertainty(fmtBand(shownBandDb))}</p>
         {:else}
           <p
-            class="big"
-            class:settling={tentative}
-            class:up={!tentative && shownDiffDb > 0}
-            class:down={!tentative && shownDiffDb < 0}
+            class={['big', { settling: tentative, up: !tentative && shownDiffDb > 0, down: !tentative && shownDiffDb < 0 }]}
           >
             {fmtDiff(shownDiffDb, shownBandDb)}<span class="unit">dB</span>
           </p>
@@ -626,7 +623,7 @@
         <span class="mono">{showDb ? `${fmt(peakHoldDb)} dB` : '--'}</span>
       </p>
 
-      <p class="clip-row" class:clipping={clipSeconds > 0}>
+      <p class={['clip-row', { clipping: clipSeconds > 0 }]}>
         <span>{t.clipLabel}</span>
         <span class="mono">{clipSeconds > 0 ? t.clipDuration(clipSeconds) : t.clipNone}</span>
       </p>

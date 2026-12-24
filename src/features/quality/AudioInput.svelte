@@ -34,8 +34,7 @@
 
 <section class="input-section">
   <div
-    class="dropzone"
-    class:drag-over={dragOver}
+    class={['dropzone', { 'drag-over': dragOver }]}
     role="button"
     tabindex="0"
     aria-label={t.dropAriaLabel}

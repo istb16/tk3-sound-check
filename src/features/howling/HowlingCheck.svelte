@@ -108,7 +108,7 @@
   <MonitorIdle {t} {monitorState} {errorMsg} onstart={start} />
 {:else}
   <div class="narrow-wrap">
-    <div class="panel readout" class:alert={readout.ringing}>
+    <div class={['panel readout', { alert: readout.ringing }]}>
       <p class="panel-label">{t.monitoring}</p>
 
       {#if readout.ringing && readout.bandHz !== null && readout.freqHz !== null}
@@ -158,7 +158,7 @@
       <p class="section-label">{t.barsLabel}</p>
       <div class="bars" aria-hidden="true">
         {#each BANDS_HZ as hz, i (hz)}
-          <div class="bar-col" class:hot={readout.bandProminenceDb[i] >= PROMINENCE_DB}>
+          <div class={['bar-col', { hot: readout.bandProminenceDb[i] >= PROMINENCE_DB }]}>
             <div class="bar-track">
               <div class="bar-fill" style="height: {ratio(readout.bandProminenceDb[i], BAR_FULL_DB) * 100}%"></div>
               <div class="bar-threshold" style="bottom: {(PROMINENCE_DB / BAR_FULL_DB) * 100}%"></div>

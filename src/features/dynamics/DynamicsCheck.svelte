@@ -179,7 +179,7 @@
 
       <section class="current">
         <p class="section-title">{t.currentSection(current.n)}</p>
-        <p class="voice" class:on={speaking}>
+        <p class={['voice', { on: speaking }]}>
           {speaking ? t.speaking : t.waitingVoice}
         </p>
         <!-- 主要な操作は区間の見出しのすぐ下に置く（#29）。以前は各数値の説明の下で、
@@ -274,7 +274,7 @@
             <p class="section-label">{t.histLabel}</p>
             <div class="hist" aria-hidden="true">
               {#each histBars(current) as b (b.lu)}
-                <div class="hist-bar" class:zero={b.lu === 0} style:height="{b.h * 100}%"></div>
+                <div class={['hist-bar', { zero: b.lu === 0 }]} style:height="{b.h * 100}%"></div>
               {/each}
               {#if current.thresholdAbove}
                 {#each current.thresholdAbove as th, i (i)}
