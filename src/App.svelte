@@ -68,7 +68,7 @@
 </header>
 
 <div class="page">
-  <main class:full={!feature && !isGuide}>
+  <main class={{ full: !feature && !isGuide }}>
     {#if feature}
       <header class="feature-head" style="--feature-accent: {feature.accent}">
         <div class="head-row">
@@ -86,7 +86,7 @@
         <h1 class="page-title">{feature.text[lang].name}</h1>
       </header>
 
-      {@const Feature = feature.component}
+      {const Feature = $derived(feature.component)}
       <Feature {lang} />
 
       <!-- 使い方の例への入口。画面の下でよい（主役の表示とボタンの邪魔をしない） -->

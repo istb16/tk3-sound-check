@@ -49,7 +49,7 @@
       </h2>
       <ul class="tiles">
         {#each group.features as feature (feature.id)}
-          {@const Icon = feature.icon}
+          {const Icon = $derived(feature.icon)}
           <li>
             <a
               class="tile"

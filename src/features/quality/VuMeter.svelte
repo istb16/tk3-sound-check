@@ -46,7 +46,7 @@
   <p class="vu-eyebrow">SIGNAL QUALITY</p>
   <div class="vu-meter" aria-label={t.vuAriaLabel(score)}>
     {#each Array.from({ length: SEGMENTS }, (_, i) => i) as seg}
-      {@const lit = displayed >= Math.round(((seg + 1) / SEGMENTS) * 100)}
+      {const lit = $derived(displayed >= Math.round(((seg + 1) / SEGMENTS) * 100))}
       <div class="vu-seg" style={lit ? `background:${segColor(seg)}` : ''}></div>
     {/each}
   </div>

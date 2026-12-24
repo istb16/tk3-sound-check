@@ -17,10 +17,10 @@
   <p class="panel-label">BREAKDOWN</p>
   <ul class="breakdown">
     {#each LABELS as key}
-      {@const v = scores[key]}
+      {const v = $derived(scores[key])}
       <!-- 棒の長さと色は満点に対する割合で引く。以前は点数をそのまま % にしており、
            30点満点の20点が 20% の赤い棒になっていた -->
-      {@const pct = Math.round((v / AXIS_MAX[key]) * 100)}
+      {const pct = $derived(Math.round((v / AXIS_MAX[key]) * 100))}
       <li class="b-row">
         <div class="b-top">
           <span class="b-namewrap">

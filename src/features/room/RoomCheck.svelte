@@ -127,7 +127,7 @@
           {#if readout.rt60Sec === null}
             <p class="not-yet">{t.notYet}</p>
           {:else}
-            <p class="big" class:tentative={reverbTentative}>
+            <p class={['big', { tentative: reverbTentative }]}>
               {t.seconds(readout.rt60Sec)}<span class="unit">{lang === 'ja' ? '秒' : 's'}</span>
             </p>
             {#if reverbTentative}
@@ -143,7 +143,7 @@
           {#if readout.snrDb === null}
             <p class="not-yet">{t.notYet}</p>
           {:else}
-            <p class="big" class:tentative={snrTentative}>
+            <p class={['big', { tentative: snrTentative }]}>
               {Math.round(readout.snrDb)}<span class="unit">dB</span>
             </p>
             {#if !snrTentative && snrRating}
@@ -157,10 +157,9 @@
       <div class="sizes" role="radiogroup" aria-label={t.sizeLabel}>
         {#each SIZES as s (s)}
           <button
-            class="size"
+            class={['size', { active: size === s }]}
             role="radio"
             aria-checked={size === s}
-            class:active={size === s}
             onclick={() => chooseSize(s)}
           >{t.sizes[s]}</button>
         {/each}
@@ -185,9 +184,9 @@
               <p class="hint left">{t.bandSnrAllOk(String(BAND_SNR_CALL_DB))}</p>
             {/if}
           {/if}
-          <ul class="band-list" class:tentative={filling}>
+          <ul class={['band-list', { tentative: filling }]}>
             {#each bandRows as r (r.hz)}
-              <li class="band-row" class:low={!filling && r.db !== null && r.db < BAND_SNR_CALL_DB}>
+              <li class={['band-row', { low: !filling && r.db !== null && r.db < BAND_SNR_CALL_DB }]}>
                 <span class="band-name">{formatOctaveBand(r.hz)}</span>
                 <span class="band-track" aria-hidden="true">
                   {#if r.db !== null}<span class="band-fill" style:width="{bandRatio(r.db) * 100}%"></span>{/if}

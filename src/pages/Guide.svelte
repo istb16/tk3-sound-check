@@ -40,7 +40,7 @@
       <p class="sc-lead">{sc.lead}</p>
       <ol class="steps">
         {#each sc.steps as st, i (i)}
-          {@const f = byId(st.tool)}
+          {const f = $derived(byId(st.tool))}
           <li>
             {#if f}
               <a class="tool" href={f.path} style="--tool-accent: {f.accent}" onclick={(e) => open(e, f.path)}>{f.text[lang].name}</a>
@@ -54,7 +54,7 @@
 
   <h2 class="section">{g.featuresLabel}</h2>
   {#each FEATURES as f (f.id)}
-    {@const d = g.features[f.id]}
+    {const d = $derived(g.features[f.id])}
     {#if d}
       <section class="panel feature" id={f.id} style="--tool-accent: {f.accent}">
         <h3><span class="dot" aria-hidden="true"></span>{f.text[lang].name}</h3>

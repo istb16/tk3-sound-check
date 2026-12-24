@@ -97,7 +97,7 @@
   />
 
   {#each dataPoints as pt, i}
-    {@const val = pct(labels[i])}
+    {const val = $derived(pct(labels[i]))}
     <circle cx={pt.x} cy={pt.y} r="4.5" style:fill={scoreColor(val)} style:stroke="var(--surface)" stroke-width="1.5" />
   {/each}
 </svg>

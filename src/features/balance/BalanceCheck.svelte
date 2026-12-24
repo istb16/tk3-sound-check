@@ -95,8 +95,8 @@
 {#snippet bars(diff: number[], bands: number[], limit: number)}
   <div class="bars" aria-hidden="true">
     {#each bands as hz, i (hz)}
-      {@const d = diff[i]}
-      <div class="bar-col" class:muted={!callable(hz)} class:hot={callable(hz) && Math.abs(d) >= limit}>
+      {const d = $derived(diff[i])}
+      <div class={['bar-col', { muted: !callable(hz), hot: callable(hz) && Math.abs(d) >= limit }]}>
         <span class="bar-val">{fmt(d)}</span>
         <div class="bar-track">
           <div class="bar-zero"></div>
@@ -126,7 +126,7 @@
         <div class="capture" role="status">
           <p class="capture-title">{readout.capturing === 'reference' ? t.step1 : t.step2}</p>
           <p class="big-sec">{t.capturing(readout.remainingSec)}</p>
-          <p class="voice" class:on={readout.speaking}>{readout.speaking ? t.speaking : t.waitingVoice}</p>
+          <p class={['voice', { on: readout.speaking }]}>{readout.speaking ? t.speaking : t.waitingVoice}</p>
           <div class="primary-actions">
             <button class="btn-quiet" onclick={cancel}>{t.cancelBtn}</button>
             <button class="btn-quiet stop" onclick={stop}>{t.stopBtn}</button>
@@ -159,7 +159,7 @@
         {#if seatFindings.length > 0}
           <ul class="findings">
             {#each seatFindings as f (f.hz)}
-              {@const r = t.region[band(f.hz)]}
+              {const r = $derived(t.region[band(f.hz)])}
               <li>
                 <span class="f-main">{f.db > 0 ? t.stronger(band(f.hz), r, fmt(f.db)) : t.weaker(band(f.hz), r, fmt(f.db))}</span>
                 <span class="f-hint">{f.db > 0 ? t.cutHint(band(f.hz)) : t.boostHint(band(f.hz))}</span>
@@ -180,7 +180,7 @@
         {#if standardFindings.length > 0}
           <ul class="findings">
             {#each standardFindings as f (f.hz)}
-              {@const r = t.region[band(f.hz)]}
+              {const r = $derived(t.region[band(f.hz)])}
               <li><span class="f-main">{f.db > 0 ? t.standardStronger(band(f.hz), r, fmt(f.db)) : t.standardWeaker(band(f.hz), r, fmt(f.db))}</span></li>
             {/each}
           </ul>
