@@ -124,7 +124,7 @@ export function estimateSnr(
   rt60Sec?: number | null,
 ): SnrEstimate {
   const frameSize = frameSizeFor(sampleRate);
-  const frames = frameRmsList(data, frameSize);
+  const frames = frameRmsList(dropLeadingZeros(data), frameSize);
   const empty = { snrDb: null, noiseFloorRms: 0, speechRms: 0, silenceRatio: null, noiseFrames: 0 };
 
   if (frames.length < 4) return empty;
@@ -189,6 +189,21 @@ export function estimateSnr(
     silenceRatio: silenceFrames / frames.length,
     noiseFrames: noiseCount,
   };
+}
+
+/**
+ * 先頭の完全な無音（値が 0 のサンプル）を除く。すべて 0 ならそのまま返す。
+ *
+ * 録音の先頭には、マイクの音がまだ届いていない 0 が数十ミリ秒入ることがある。
+ * これは部屋の静けさではない。うるさい録音では、声と暗騒音の差が小さくて暗騒音まで
+ * 有音側に入るので、**この 0 だけが「無音」に残り、SNR が 175dB・満点になった**
+ * （SNR 10dB の録音の先頭に 30ms。除けば 13dB）。
+ *
+ * 途中の 0 は除かない。ノイズ抑制のゲートの痕跡で、provenance.ts が申告する。
+ */
+export function dropLeadingZeros(data: Float32Array): Float32Array {
+  const start = data.findIndex((v) => v !== 0);
+  return start > 0 ? data.subarray(start) : data;
 }
 
 /**

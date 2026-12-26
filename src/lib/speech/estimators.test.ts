@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { estimateLevel, estimateReverb, estimateSnr } from './estimators.ts';
-import { decayingBursts, signedRng as rng } from '../../test-support/signals.ts';
+import { decayingBursts, signedRng as rng, swayingTalk, whiteNoise } from '../../test-support/signals.ts';
 
 const SR = 16000;
 /** 製品のマイク録音のサンプルレート。コーパスの16kHzとは分解能が3倍違う */
@@ -116,6 +116,22 @@ describe('estimateSnr', () => {
     const a = estimateSnr(dense.out, SR).snrDb as number;
     const b = estimateSnr(sparse.out, SR).snrDb as number;
     expect(Math.abs(a - b)).toBeLessThan(1);
+  });
+
+  it('先頭に完全な無音が数十ミリ秒あっても、うるさい録音を静かと読まない', () => {
+    // 録音の先頭には、マイクの音がまだ届いていない 0 が入ることがある。以前はこの 0 だけが
+    // 「無音」に残り、SNR 10dB の録音を 175dB（ノイズ軸は満点）と読んだ
+    const talk = swayingTalk(10, SR, 1, { rms: 0.05 });
+    const noise = whiteNoise(talk.length, 0.016, 7);
+    const out = talk.map((v, i) => v + noise[i]);
+    const plain = estimateSnr(out, SR).snrDb as number;
+    expect(plain).toBeLessThan(20);
+    for (const ms of [30, 90, 500]) {
+      const lead = Math.round((ms / 1000) * SR);
+      const x = new Float32Array(lead + out.length);
+      x.set(out, lead);
+      expect(estimateSnr(x, SR).snrDb, `${ms}ms`).toBeCloseTo(plain, 5);
+    }
   });
 
   it('SNR 0dB では分離できず、フォールバックする', () => {
