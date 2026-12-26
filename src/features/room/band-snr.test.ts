@@ -34,6 +34,15 @@ describe('帯域ごとの SNR', () => {
     for (const v of db) if (v !== null) expect(v).toBeLessThanOrEqual(BAND_SNR_MAX_DB);
   });
 
+  it('マイクの音が届く前の 0 を暗騒音に数えない', () => {
+    const talk = swayingTalk(20, SR, 1, { rms: 0.05 });
+    const noise = pinkNoise(talk.length, 0.05, 7);
+    const x = talk.map((v, i) => v + noise[i]);
+    const led = new Float32Array(x.length + Math.round(0.03 * SR));
+    led.set(x, led.length - x.length);
+    expect(measure(led).db).toEqual(measure(x).db);
+  });
+
   it('声が無ければ値を出さない', () => {
     const { db } = measure(new Float32Array(SR * 10));
     expect(db.every((v) => v === null)).toBe(true);

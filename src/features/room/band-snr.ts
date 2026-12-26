@@ -18,7 +18,7 @@
 import { BiquadCascade, bandpassRbj } from '../../lib/dsp/biquad.ts';
 import { bandsBelowNyquist } from '../../lib/dsp/octave.ts';
 import { clamp } from '../../lib/dsp/stats.ts';
-import { noiseFrameMask, snrFrameSize } from '../../lib/speech/estimators.ts';
+import { dropLeadingZeros, noiseFrameMask, snrFrameSize } from '../../lib/speech/estimators.ts';
 
 /** 出す帯域[Hz]。話し声の明瞭さを担う範囲。8k はスマホのマイクと検証素材で測れない */
 export const BAND_SNR_CENTERS_HZ = [125, 250, 500, 1000, 2000, 4000] as const;
@@ -56,6 +56,8 @@ export class BandSnrMeter {
   private head = 0;
   private filled = 0;
   private inFrame = 0;
+  /** 0 でないサンプルが届いたか */
+  private started = false;
   private readonly acc: Float64Array;
 
   constructor(sampleRate: number, windowSec: number) {
@@ -71,7 +73,11 @@ export class BandSnrMeter {
     this.acc = new Float64Array(this.bands.length);
   }
 
-  push(chunk: Float32Array): void {
+  push(input: Float32Array): void {
+    // マイクの音が届く前の 0 は暗騒音ではないので、積み始めない（理由は dropLeadingZeros の注記）
+    if (!this.started && !input.some((v) => v !== 0)) return;
+    const chunk = this.started ? input : dropLeadingZeros(input);
+    this.started = true;
     const filtered = this.filters.map((f) => f.process(chunk));
     for (let i = 0; i < chunk.length; i++) {
       for (let b = 0; b < filtered.length; b++) this.acc[b] += filtered[b][i] * filtered[b][i];
