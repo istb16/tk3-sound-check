@@ -54,13 +54,11 @@ FFT・突出度・オクターブバンドの定義・フレーム化は `lib/`�
 - [Vite](https://vite.dev/)
 - [Vitest](https://vitest.dev/) + Playwright（ブラウザテスト）
 
-TypeScript は 7 系（ネイティブ版の `tsc`）を使う。いま入っている依存には TS 7 を阻むものは無い（`typescript` を peer に取る・TS の JS API を呼ぶパッケージは入っていない）。
+TypeScript は 7 系（ネイティブ版の `tsc`）を使う。いま入っている依存には TS 7 を阻むものは無い。`npm run check` の `svelte-check` は 4.8 から TS 7.1 に対応し、`.svelte` は `@sveltejs/ts-content-mapper` が読む（`tsconfig.json` の `contentMappers`）。
 
-型チェックや Lint を足すときは、使う道具が TS 7 に対応しているかを先に確かめる。2026-11 の時点では次の道具が TS 7 を受け付けない（TS 7 は JS API を持たないため）:
+型チェックや Lint を足すときは、使う道具が TS 7 に対応しているかを先に確かめる。2027-01 の時点では次の道具が TS 7 を受け付けない（TS 7 は JS API を持たないため）:
 
-- `svelte-check`（4.7.8）: peerDependencies が `typescript: ^5.0.0 || ^6.0.0`。中で TS の JS API（Language Service）を使う。
-  そのため依存には入れず、`npm run check` が `npx svelte-check@4.7.9` で別に取って走らせている。
-- `typescript-eslint`（8.73.0）: peerDependencies が `typescript: >=4.8.4 <6.1.0`。TS の JS API で型情報を取る。
+- `typescript-eslint`（8.79.0）: peerDependencies が `typescript: >=4.8.4 <6.1.0`。TS の JS API で型情報を取る。
 
 ## 会場側の道具の実測
 
